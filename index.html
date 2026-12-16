@@ -30,6 +30,10 @@
 <main>
   <!-- DIARY -->
   <section id="view-diary" class="view">
+    <div class="syncbar" id="syncBar" hidden>
+      <span>Google Drive sync is paused.</span>
+      <button class="btn" id="syncBarBtn">Tap to sync</button>
+    </div>
     <div class="card summary">
       <div class="ring-wrap">
         <svg viewBox="0 0 120 120" class="ring" aria-hidden="true">
@@ -89,8 +93,21 @@
       </label>
     </div>
     <div class="card">
-      <h3>Backup</h3>
-      <p class="meta">Your data lives only on this phone. Back it up now and then.</p>
+      <h3>Google Drive sync</h3>
+      <p class="meta">Saves your diary to a private file in your Google Drive and keeps your iPhone and Mac in step. Google asks you to sign in again about once an hour; when it does, tap Sync.</p>
+      <label class="field" id="gClientRow">Google client ID
+        <input id="gClientId" autocomplete="off" spellcheck="false" placeholder="…apps.googleusercontent.com">
+      </label>
+      <div class="row wrap">
+        <button class="btn primary" id="gConnect">Connect Google Drive</button>
+        <button class="btn" id="gSyncNow" hidden>Sync now</button>
+        <button class="btn" id="gDisconnect" hidden>Disconnect</button>
+      </div>
+      <p class="meta" id="gStatus"></p>
+    </div>
+    <div class="card">
+      <h3>Backup file</h3>
+      <p class="meta">A copy you keep yourself, for example in Files or Google Drive.</p>
       <div class="row wrap">
         <button class="btn" id="exportJson">Download backup</button>
         <button class="btn" id="exportCsv">Download diary CSV</button>
@@ -203,7 +220,11 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+<script src="config.js"></script>
+<script src="https://accounts.google.com/gsi/client" async></script>
 <script src="zxing.min.js" defer></script>
+<script src="merge.js" defer></script>
 <script src="app.js" defer></script>
+<script src="sync.js" defer></script>
 </body>
 </html>

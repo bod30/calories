@@ -12,11 +12,13 @@ const round = n => Math.round(n);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* ---------- storage ---------- */
-const blank = () => ({ settings: { target: 1810, fat: 78.2, addBurnt: true, unit: 'kg' }, days: {}, weights: [], foods: {}, meta: {} });
+const blank = () => ({ settings: { target: 1810, fat: 78.2, addBurnt: true, unit: 'kg' }, settingsAt: 0, days: {}, weights: [], foods: {}, deleted: {}, meta: {} });
 let S;
 try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { S = blank(); }
 S.settings = Object.assign(blank().settings, S.settings);
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save: storage full or blocked'); } };
+S.deleted ||= {};
+const save = (fromSync) => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save: storage full or blocked'); } if (!fromSync) window.CTSync?.changed(); };
+const touchSettings = () => { S.settingsAt = Date.now(); };
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
 
 let day = iso(new Date());
@@ -33,7 +35,7 @@ function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add
   const n = parseFloat(String(q.get('burnt')).replace(/[^0-9.]/g, ''));
   const d = /^\d{4}-\d{2}-\d{2}$/.test(q.get('date') || '') ? q.get('date') : iso(new Date());
   if (isFinite(n) && n >= 0 && n < 20000) {
-    dayData(d).burnt = round(n);
+    dayData(d).burnt = round(n); dayData(d).burntAt = Date.now();
     S.meta.lastHealth = new Date().toISOString();
     save();
     day = d;
@@ -122,15 +124,15 @@ $('dlgPaste').onclick = async () => {
 };
 
 $('editBurnt').onclick = () => ask('Calories burnt', 'kcal burnt today (Apple Health active energy)', dayData().burnt, v => {
-  dayData().burnt = v === '' ? null : Math.max(0, round(+v)); if (v !== '') S.meta.lastHealth = new Date().toISOString(); save(); renderDiary();
+  dayData().burnt = v === '' ? null : Math.max(0, round(+v)); dayData().burntAt = Date.now(); if (v !== '') S.meta.lastHealth = new Date().toISOString(); save(); renderDiary();
 }, null, true);
 
 function editEntry(id) {
   const dd = dayData(); const en = dd.entries.find(x => x.id === id); if (!en) return;
   ask(en.name, en.perItem ? 'Number of items' : 'Amount in grams', en.grams, v => {
     const g = +v; if (!(g > 0)) return;
-    en.grams = g; const k = en.perItem ? g : g / 100; en.kcal = en.kcal100 * k; if (en.fat100 != null) en.fat = en.fat100 * k; save(); renderDiary();
-  }, () => { dd.entries = dd.entries.filter(x => x.id !== id); save(); renderDiary(); toast('Removed'); });
+    en.grams = g; const k = en.perItem ? g : g / 100; en.kcal = en.kcal100 * k; if (en.fat100 != null) en.fat = en.fat100 * k; en.u = Date.now(); save(); renderDiary();
+  }, () => { dd.entries = dd.entries.filter(x => x.id !== id); S.deleted[id] = Date.now(); save(); renderDiary(); toast('Removed'); });
 }
 
 /* ---------- tabs ---------- */
@@ -362,14 +364,15 @@ $('weightForm').onsubmit = e => {
   else kg = +$('wKg').value;
   if (!(kg > 20 && kg < 400)) { toast('Enter a weight'); return; }
   const date = $('wDate').value || iso(new Date());
-  S.weights = S.weights.filter(w => w.date !== date).concat({ date, kg: +kg.toFixed(2) });
+  S.weights = S.weights.filter(w => w.date !== date).concat({ date, kg: +kg.toFixed(2), u: Date.now() });
+  delete S.deleted['w:' + date];
   save(); renderWeight(); toast(`Saved ${fmtW(kg)}`);
 };
 $('wList').addEventListener('click', e => {
   const li = e.target.closest('[data-date]'); if (!li) return;
   const d = li.dataset.date; const w = S.weights.find(x => x.date === d);
-  ask('Weigh-in ' + d, 'Weight in kg', w.kg.toFixed(1), v => { if (+v > 20) { w.kg = +v; save(); renderWeight(); } },
-    () => { S.weights = S.weights.filter(x => x.date !== d); save(); renderWeight(); });
+  ask('Weigh-in ' + d, 'Weight in kg', w.kg.toFixed(1), v => { if (+v > 20) { w.kg = +v; w.u = Date.now(); save(); renderWeight(); } },
+    () => { S.weights = S.weights.filter(x => x.date !== d); S.deleted['w:' + d] = Date.now(); save(); renderWeight(); });
 });
 const chartObs = new ResizeObserver(() => { if (!$('view-weight').hidden) drawChart([...S.weights].sort((a, b) => a.date < b.date ? -1 : 1)); });
 chartObs.observe($('wChart'));
@@ -403,10 +406,10 @@ function renderSettings() {
   $('lastHealth').textContent = S.meta.lastHealth ? new Date(S.meta.lastHealth).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'never';
   $('lastBackup').textContent = S.meta.lastBackup ? 'Last backup: ' + new Date(S.meta.lastBackup).toLocaleDateString('en-GB') : 'No backup yet.';
 }
-$('setTarget').onchange = () => { const v = round(+$('setTarget').value); if (v >= 800 && v <= 6000) { S.settings.target = v; save(); toast('Target saved'); } };
-$('setFat').onchange = () => { const v = +$('setFat').value; if (v >= 0 && v <= 400) { S.settings.fat = v; save(); toast('Fat target saved'); } };
-$('setAddBurnt').onchange = () => { S.settings.addBurnt = $('setAddBurnt').checked; save(); };
-$('setUnit').onchange = () => { S.settings.unit = $('setUnit').value; save(); };
+$('setTarget').onchange = () => { const v = round(+$('setTarget').value); if (v >= 800 && v <= 6000) { S.settings.target = v; touchSettings(); save(); toast('Target saved'); } };
+$('setFat').onchange = () => { const v = +$('setFat').value; if (v >= 0 && v <= 400) { S.settings.fat = v; touchSettings(); save(); toast('Fat target saved'); } };
+$('setAddBurnt').onchange = () => { S.settings.addBurnt = $('setAddBurnt').checked; touchSettings(); save(); };
+$('setUnit').onchange = () => { S.settings.unit = $('setUnit').value; touchSettings(); save(); };
 
 function download(name, text, type) {
   const a = document.createElement('a');
@@ -426,10 +429,17 @@ $('importJson').onchange = async e => {
   try {
     const d = JSON.parse(await f.text());
     if (!d || typeof d !== 'object' || !d.days || !d.settings) throw 0;
-    S = Object.assign(blank(), d); S.settings = Object.assign(blank().settings, d.settings);
+    S = Object.assign(blank(), d); S.settings = Object.assign(blank().settings, d.settings); S.deleted ||= {};
     save(); toast('Backup restored'); renderSettings(); renderDiary();
   } catch { toast("That file isn't a backup from this app"); }
   e.target.value = '';
+};
+
+/* ---------- hooks for sync.js ---------- */
+window.CT = {
+  get: () => S,
+  replace: next => { S = next; S.settings = Object.assign(blank().settings, S.settings); S.deleted ||= {}; save(true); renderDiary(); if (!$('view-weight').hidden) renderWeight(); if (!$('view-settings').hidden) renderSettings(); },
+  toast,
 };
 
 /* ---------- boot ---------- */

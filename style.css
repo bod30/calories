@@ -96,3 +96,4 @@ code{display:block;background:var(--pale);padding:8px;border-radius:8px;font-siz
 #wInputs input{width:100%}
 @media (max-width:420px){.summary{grid-template-columns:120px minmax(0,1fr)}.ring-wrap{width:120px;height:120px}.big{font-size:26px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.syncbar{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--pale);border:1px solid var(--line);border-radius:var(--r);padding:8px 8px 8px 16px;margin-bottom:16px;font-size:13px}

@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Calories</title>
+<meta name="theme-color" content="#263B52">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Calories">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <button class="icon" id="prev" aria-label="Previous day">‹</button>
+  <div class="date">
+    <h1 id="dayTitle">Today</h1>
+    <span id="daySub" class="meta"></span>
+  </div>
+  <button class="icon" id="next" aria-label="Next day">›</button>
+</header>
+
+<main>
+  <!-- DIARY -->
+  <section id="view-diary" class="view">
+    <div class="card summary">
+      <div class="ring-wrap">
+        <svg viewBox="0 0 120 120" class="ring" aria-hidden="true">
+          <circle cx="60" cy="60" r="52" class="track"/>
+          <circle cx="60" cy="60" r="52" class="fill" id="ringFill"/>
+        </svg>
+        <div class="ring-text">
+          <span class="big" id="remaining">0</span>
+          <span class="meta" id="remainingLabel">kcal left</span>
+        </div>
+      </div>
+      <table class="sums">
+        <thead><tr><th></th><th>kcal</th><th>fat g</th></tr></thead>
+        <tbody>
+          <tr><th>Goal</th><td id="sTarget">0</td><td id="fGoal">0</td></tr>
+          <tr><th>− Food</th><td id="sEaten">0</td><td id="fEaten">0</td></tr>
+          <tr><th>+ Exercise <button class="link" id="editBurnt">edit</button></th><td id="sBurnt">–</td><td></td></tr>
+          <tr class="left"><th>= Left</th><td id="sLeft">0</td><td id="fLeft">0</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div id="meals"></div>
+  </section>
+
+  <!-- WEIGHT -->
+  <section id="view-weight" class="view" hidden>
+    <div class="card">
+      <h2>Weight</h2>
+      <form id="weightForm" class="row">
+        <input id="wDate" type="date" aria-label="Date">
+        <span id="wInputs" class="row"></span>
+        <button class="btn primary" type="submit">Save</button>
+      </form>
+      <p class="meta" id="wChange"></p>
+      <svg id="wChart" class="chart" role="img" aria-label="Weight over time"></svg>
+    </div>
+    <div class="card">
+      <h3>History</h3>
+      <ul id="wList" class="list"></ul>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="view-settings" class="view" hidden>
+    <div class="card">
+      <h2>Settings</h2>
+      <label class="field">Daily calorie target
+        <input id="setTarget" type="number" inputmode="numeric" min="800" max="6000" step="10">
+      </label>
+      <label class="field">Daily fat target (g)
+        <input id="setFat" type="number" inputmode="decimal" min="0" max="400" step="0.1">
+      </label>
+      <label class="check"><input id="setAddBurnt" type="checkbox"> Add calories burnt (from Apple Health) to my allowance</label>
+      <label class="field">Weight units
+        <select id="setUnit"><option value="kg">kg</option><option value="st">stone &amp; lb</option></select>
+      </label>
+    </div>
+    <div class="card">
+      <h3>Backup</h3>
+      <p class="meta">Your data lives only on this phone. Back it up now and then.</p>
+      <div class="row wrap">
+        <button class="btn" id="exportJson">Download backup</button>
+        <button class="btn" id="exportCsv">Download diary CSV</button>
+        <label class="btn">Restore backup<input id="importJson" type="file" accept="application/json,.json" hidden></label>
+      </div>
+      <p class="meta" id="lastBackup"></p>
+    </div>
+    <div class="card">
+      <h3>Apple Health</h3>
+      <p class="meta">An iOS Shortcut sends today's active calories here by opening this link with the number added:</p>
+      <code id="shortcutUrl"></code>
+      <p class="meta">Last update from Health: <span id="lastHealth">never</span></p>
+    </div>
+  </section>
+</main>
+
+<button class="fab" id="addBtn" aria-label="Add food">＋ Add food</button>
+
+<nav class="tabs" aria-label="Sections">
+  <button data-view="diary" class="on">Diary</button>
+  <button data-view="weight">Weight</button>
+  <button data-view="settings">Settings</button>
+</nav>
+
+<!-- ADD FOOD SHEET -->
+<div class="sheet" id="sheet" hidden>
+  <div class="sheet-body" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="sheet-head">
+      <h2 id="sheetTitle">Add food</h2>
+      <button class="icon" id="closeSheet" aria-label="Close">✕</button>
+    </div>
+
+    <div id="pickStep">
+      <div class="seg" role="tablist">
+        <button data-tab="scan" class="on">Scan</button>
+        <button data-tab="search">Search</button>
+        <button data-tab="recent">Recent</button>
+        <button data-tab="manual">Manual</button>
+      </div>
+
+      <div data-pane="scan">
+        <div class="video-wrap"><video id="video" playsinline muted></video><div class="aim"></div></div>
+        <p class="meta" id="scanMsg">Point the camera at a barcode.</p>
+        <form id="codeForm" class="row">
+          <input id="codeInput" inputmode="numeric" placeholder="Or type the barcode" aria-label="Barcode">
+          <button class="btn" type="submit">Look up</button>
+        </form>
+      </div>
+
+      <div data-pane="search" hidden>
+        <form id="searchForm" class="row">
+          <input id="searchInput" type="search" placeholder="e.g. Tesco wholemeal bread" aria-label="Search foods">
+          <button class="btn primary" type="submit">Search</button>
+        </form>
+        <p class="meta" id="searchMsg">Searches your saved foods first, then Open Food Facts (UK products).</p>
+        <ul id="searchList" class="list pick"></ul>
+      </div>
+
+      <div data-pane="recent" hidden>
+        <ul id="recentList" class="list pick"></ul>
+      </div>
+
+      <div data-pane="manual" hidden>
+        <form id="manualForm">
+          <label class="field">Name <input id="mName" required></label>
+          <label class="field">Calories <input id="mKcal" type="number" inputmode="decimal" step="0.1" required></label>
+          <label class="field">Fat in g, same basis (optional) <input id="mFat" type="number" inputmode="decimal" step="0.1"></label>
+          <label class="field">The figures above are
+            <select id="mPer"><option value="100g">per 100g (from the label)</option><option value="item">per item / per portion</option></select>
+          </label>
+          <label class="field" id="mServingLabel">Usual portion in g (optional) <input id="mServing" type="number" inputmode="decimal" step="1"></label>
+          <input id="mCode" type="hidden">
+          <button class="btn primary" type="submit">Next</button>
+        </form>
+      </div>
+    </div>
+
+    <form id="portionStep" hidden>
+      <p class="food-name" id="pName"></p>
+      <p class="meta" id="pInfo"></p>
+      <label class="field" id="pAmountLabel">Amount (g)
+        <input id="pGrams" type="number" inputmode="decimal" step="any" min="0" required>
+      </label>
+      <div class="row wrap" id="pQuick"></div>
+      <label class="field">Meal
+        <select id="pMeal"></select>
+      </label>
+      <p class="big-kcal"><span id="pKcal">0</span> kcal <span class="meta" id="pFat"></span></p>
+      <div class="row">
+        <button class="btn" type="button" id="pBack">Back</button>
+        <button class="btn primary" type="submit" id="pSave">Add to diary</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- small dialog -->
+<div class="sheet" id="dlg" hidden>
+  <form class="sheet-body small" id="dlgForm">
+    <h2 id="dlgTitle"></h2>
+    <label class="field"><span id="dlgLabel"></span><input id="dlgInput" type="number" inputmode="decimal" step="any"></label>
+    <button class="btn" type="button" id="dlgPaste" hidden>Paste number from Shortcut</button>
+    <div class="row">
+      <button class="btn" type="button" id="dlgCancel">Cancel</button>
+      <button class="btn danger" type="button" id="dlgDelete" hidden>Delete</button>
+      <button class="btn primary" type="submit">Save</button>
+    </div>
+  </form>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="zxing.min.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>

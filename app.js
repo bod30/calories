@@ -1,0 +1,438 @@
+'use strict';
+{
+const KEY = 'calories.v1';
+const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
+const OFF = 'https://world.openfoodfacts.org';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2, '0');
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parseIso = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const round = n => Math.round(n);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+/* ---------- storage ---------- */
+const blank = () => ({ settings: { target: 1810, fat: 78.2, addBurnt: true, unit: 'kg' }, days: {}, weights: [], foods: {}, meta: {} });
+let S;
+try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { S = blank(); }
+S.settings = Object.assign(blank().settings, S.settings);
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save: storage full or blocked'); } };
+if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+
+let day = iso(new Date());
+const dayData = (d = day) => (S.days[d] ||= { entries: [], burnt: null });
+
+/* ---------- toast ---------- */
+let tt;
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 2600); }
+
+/* ---------- Apple Health via Shortcut: ?burnt=NNN[&date=YYYY-MM-DD] ---------- */
+(function readIncoming() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has('burnt')) return;
+  const n = parseFloat(String(q.get('burnt')).replace(/[^0-9.]/g, ''));
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(q.get('date') || '') ? q.get('date') : iso(new Date());
+  if (isFinite(n) && n >= 0 && n < 20000) {
+    dayData(d).burnt = round(n);
+    S.meta.lastHealth = new Date().toISOString();
+    save();
+    day = d;
+    setTimeout(() => toast(`Apple Health: ${round(n)} kcal burnt`), 300);
+  }
+  history.replaceState(null, '', location.pathname);
+})();
+
+/* ---------- weight units ---------- */
+const fmtW = kg => {
+  if (S.settings.unit === 'st') { const lb = kg * 2.20462; return `${Math.floor(lb / 14)}st ${(lb % 14).toFixed(1)}lb`; }
+  return `${kg.toFixed(1)} kg`;
+};
+const fmtDelta = kg => {
+  const sign = kg > 0 ? '+' : kg < 0 ? '−' : '';
+  const a = Math.abs(kg);
+  return S.settings.unit === 'st' ? `${sign}${(a * 2.20462).toFixed(1)} lb` : `${sign}${a.toFixed(1)} kg`;
+};
+
+/* ---------- diary render ---------- */
+function totals(d = day) {
+  const dd = dayData(d);
+  const eaten = dd.entries.reduce((a, e) => a + e.kcal, 0);
+  const burnt = dd.burnt || 0;
+  const allowance = S.settings.target + (S.settings.addBurnt ? burnt : 0);
+  const fat = dd.entries.reduce((a, e) => a + (e.fat || 0), 0);
+  return { eaten, burnt, allowance, left: allowance - eaten, fat, fatLeft: S.settings.fat - fat };
+}
+
+function renderDiary() {
+  const today = iso(new Date());
+  const d = parseIso(day);
+  const diff = Math.round((parseIso(today) - d) / 864e5);
+  $('dayTitle').textContent = diff === 0 ? 'Today' : diff === 1 ? 'Yesterday' : d.toLocaleDateString('en-GB', { weekday: 'long' });
+  $('daySub').textContent = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  $('next').disabled = diff <= 0;
+  $('next').style.visibility = diff <= 0 ? 'hidden' : '';
+
+  const t = totals();
+  const dd = dayData();
+  const f1 = n => (Math.round(n * 10) / 10).toFixed(1);
+  $('fGoal').textContent = f1(S.settings.fat); $('fEaten').textContent = f1(t.fat); $('fLeft').textContent = f1(t.fatLeft);
+  $('sTarget').textContent = round(S.settings.target).toLocaleString('en-GB');
+  $('sLeft').textContent = round(t.left).toLocaleString('en-GB');
+  $('sLeft').closest('tr').classList.toggle('over', t.left < 0);
+  $('remaining').textContent = Math.abs(round(t.left)).toLocaleString('en-GB');
+  $('remainingLabel').textContent = t.left >= 0 ? 'kcal left' : 'kcal over';
+  $('sEaten').textContent = round(t.eaten).toLocaleString('en-GB');
+  $('sBurnt').textContent = dd.burnt == null ? '–' : round(dd.burnt).toLocaleString('en-GB') + (S.settings.addBurnt ? '' : ' (not added)');
+  const frac = Math.min(1, t.allowance ? t.eaten / t.allowance : 0);
+  $('ringFill').style.strokeDashoffset = String(326.7 * (1 - frac));
+  document.querySelector('.ring').classList.toggle('over', t.left < 0);
+
+  $('meals').innerHTML = MEALS.map(m => {
+    const es = dd.entries.filter(e => e.meal === m);
+    const sum = es.reduce((a, e) => a + e.kcal, 0);
+    const fs = es.reduce((a, e) => a + (e.fat || 0), 0);
+    return `<div class="card"><div class="meal-head"><span class="mt"><button class="addm" data-meal="${m}" aria-label="Add to ${m}">+</button><h3>${m}</h3></span><span class="meta">${round(sum)} kcal · ${fs.toFixed(1)}g fat</span></div>
+      <ul class="list">${es.length ? es.map(e => `<li class="entry" tabindex="0" data-id="${esc(e.id)}"><span class="name"><b>${esc(e.name)}</b><span class="meta">${esc(e.brand ? e.brand + ' · ' : '')}${e.perItem ? esc(e.grams) + ' × item' : esc(round(e.grams)) + 'g'}</span></span><span class="kc">${round(e.kcal)}</span></li>`).join('') : '<li class="empty">Nothing yet</li>'}</ul></div>`;
+  }).join('');
+}
+
+$('meals').addEventListener('click', e => { const b = e.target.closest('.addm'); if (b) { mealPick = b.dataset.meal; openSheet(); return; } const li = e.target.closest('.entry'); if (li) editEntry(li.dataset.id); });
+$('meals').addEventListener('keydown', e => { if (e.key === 'Enter') { const li = e.target.closest('.entry'); if (li) editEntry(li.dataset.id); } });
+
+$('prev').onclick = () => { const d = parseIso(day); d.setDate(d.getDate() - 1); day = iso(d); renderDiary(); };
+$('next').onclick = () => { const d = parseIso(day); d.setDate(d.getDate() + 1); if (iso(d) <= iso(new Date())) { day = iso(d); renderDiary(); } };
+
+/* ---------- small number dialog ---------- */
+let dlgCb = null, dlgDel = null;
+function ask(title, label, value, cb, onDelete, paste) {
+  $('dlgPaste').hidden = !paste;
+  $('dlgTitle').textContent = title; $('dlgLabel').textContent = label;
+  $('dlgInput').value = value ?? '';
+  dlgCb = cb; dlgDel = onDelete || null;
+  $('dlgDelete').hidden = !onDelete;
+  $('dlg').hidden = false; $('dlgInput').focus();
+}
+const closeDlg = () => { $('dlg').hidden = true; dlgCb = dlgDel = null; };
+$('dlgForm').onsubmit = e => { e.preventDefault(); const v = $('dlgInput').value; const cb = dlgCb; closeDlg(); cb && cb(v); };
+$('dlgCancel').onclick = closeDlg;
+$('dlgDelete').onclick = () => { const f = dlgDel; closeDlg(); f && f(); };
+$('dlgPaste').onclick = async () => {
+  try { const t = await navigator.clipboard.readText(); const n = parseFloat(String(t).replace(/[^0-9.]/g, '')); if (isFinite(n)) $('dlgInput').value = Math.round(n); else toast('No number on the clipboard'); }
+  catch { toast('Paste was blocked. Long-press the box and choose Paste.'); }
+};
+
+$('editBurnt').onclick = () => ask('Calories burnt', 'kcal burnt today (Apple Health active energy)', dayData().burnt, v => {
+  dayData().burnt = v === '' ? null : Math.max(0, round(+v)); if (v !== '') S.meta.lastHealth = new Date().toISOString(); save(); renderDiary();
+}, null, true);
+
+function editEntry(id) {
+  const dd = dayData(); const en = dd.entries.find(x => x.id === id); if (!en) return;
+  ask(en.name, en.perItem ? 'Number of items' : 'Amount in grams', en.grams, v => {
+    const g = +v; if (!(g > 0)) return;
+    en.grams = g; const k = en.perItem ? g : g / 100; en.kcal = en.kcal100 * k; if (en.fat100 != null) en.fat = en.fat100 * k; save(); renderDiary();
+  }, () => { dd.entries = dd.entries.filter(x => x.id !== id); save(); renderDiary(); toast('Removed'); });
+}
+
+/* ---------- tabs ---------- */
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showView(b.dataset.view));
+function showView(v) {
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
+  document.querySelectorAll('.view').forEach(s => s.hidden = s.id !== 'view-' + v);
+  $('addBtn').hidden = v !== 'diary';
+  document.querySelector('.top').hidden = v !== 'diary';
+  if (v === 'weight') renderWeight();
+  if (v === 'settings') renderSettings();
+}
+
+/* ---------- foods: normalise ---------- */
+// A food: { key, name, brand, code, kcal100 (per 100g, or per item when perItem), serving (g), perItem }
+function fromOFF(p) {
+  const n = p.nutriments || {};
+  let kcal = n['energy-kcal_100g'];
+  if (kcal == null && n.energy_100g != null) kcal = n.energy_100g / 4.184;
+  if (kcal == null || !isFinite(kcal)) return null;
+  const serving = parseFloat(p.serving_quantity) || null;
+  const fat100 = isFinite(parseFloat(n.fat_100g)) ? +(+n.fat_100g).toFixed(2) : null;
+  return { fat100, key: 'off:' + p.code, code: p.code, name: (p.product_name_en || p.product_name || 'Unnamed product').trim(), brand: (p.brands || '').split(',')[0].trim(), kcal100: +(+kcal).toFixed(1), serving, perItem: false };
+}
+function remember(f) {
+  const old = S.foods[f.key] || {};
+  S.foods[f.key] = Object.assign({}, f, { uses: (old.uses || 0) + 1, last: Date.now(), lastGrams: f.lastGrams ?? old.lastGrams });
+}
+
+async function lookupBarcode(code) {
+  code = String(code).replace(/\D/g, '');
+  if (code.length < 6) { toast('That barcode looks too short'); return; }
+  const saved = Object.values(S.foods).find(f => f.code === code);
+  if (saved) return openPortion(saved);
+  $('scanMsg').textContent = `Looking up ${code}…`;
+  try {
+    const r = await fetch(`${OFF}/api/v2/product/${code}.json?fields=code,product_name,product_name_en,brands,nutriments,serving_quantity`);
+    const j = await r.json();
+    const f = j.status === 1 && j.product ? fromOFF(Object.assign({ code }, j.product)) : null;
+    if (f) return openPortion(f);
+    $('scanMsg').textContent = `Barcode ${code} isn't in Open Food Facts with calories. Enter it from the label.`;
+    switchTab('manual'); $('mCode').value = code; $('mName').focus();
+  } catch {
+    $('scanMsg').textContent = 'No connection. Enter the food manually.';
+    switchTab('manual'); $('mCode').value = code;
+  }
+}
+
+/* ---------- add sheet ---------- */
+let curTab = 'scan', mealPick = null;
+function openSheet() {
+  $('sheet').hidden = false; $('pickStep').hidden = false; $('portionStep').hidden = true;
+  switchTab(Object.keys(S.foods).length ? 'recent' : 'scan');
+}
+function closeSheet() { stopScan(); $('sheet').hidden = true; }
+$('addBtn').onclick = () => { mealPick = null; openSheet(); };
+$('closeSheet').onclick = closeSheet;
+$('sheet').addEventListener('click', e => { if (e.target === $('sheet')) closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('dlg').hidden) closeDlg(); else if (!$('sheet').hidden) closeSheet(); } });
+
+document.querySelectorAll('.seg button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+function switchTab(t) {
+  curTab = t;
+  document.querySelectorAll('.seg button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  document.querySelectorAll('[data-pane]').forEach(p => p.hidden = p.dataset.pane !== t);
+  if (t === 'scan') startScan(); else stopScan();
+  if (t === 'recent') renderRecent();
+  if (t === 'search') $('searchInput').focus();
+}
+
+function foodRow(f) {
+  const unit = f.perItem ? 'per item' : 'per 100g';
+  return `<li tabindex="0" data-key="${esc(f.key)}"><span class="name"><b>${esc(f.name)}</b><span class="meta">${esc(f.brand ? f.brand + ' · ' : '')}${esc(round(f.kcal100))} kcal ${unit}</span></span><span class="kc">›</span></li>`;
+}
+let listFoods = {};
+function bindPick(ul, foods) {
+  foods.forEach(f => listFoods[f.key] = f);
+  ul.innerHTML = foods.map(foodRow).join('') || '<li class="empty">Nothing here yet</li>';
+}
+for (const id of ['recentList', 'searchList']) {
+  $(id).addEventListener('click', e => { const li = e.target.closest('[data-key]'); if (li) openPortion(listFoods[li.dataset.key]); });
+  $(id).addEventListener('keydown', e => { if (e.key === 'Enter') { const li = e.target.closest('[data-key]'); if (li) openPortion(listFoods[li.dataset.key]); } });
+}
+function renderRecent() {
+  const fs = Object.values(S.foods).sort((a, b) => (b.last || 0) - (a.last || 0)).slice(0, 40);
+  bindPick($('recentList'), fs);
+}
+
+$('searchForm').onsubmit = async e => {
+  e.preventDefault();
+  const q = $('searchInput').value.trim(); if (!q) return;
+  const words = q.toLowerCase().split(/\s+/);
+  const mine = Object.values(S.foods).filter(f => words.every(w => (f.name + ' ' + (f.brand || '')).toLowerCase().includes(w)));
+  bindPick($('searchList'), mine);
+  $('searchMsg').textContent = 'Searching Open Food Facts…';
+  try {
+    const url = `${OFF}/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=25&fields=code,product_name,product_name_en,brands,nutriments,serving_quantity&tagtype_0=countries&tag_contains_0=contains&tag_0=united-kingdom`;
+    const j = await (await fetch(url)).json();
+    const off = (j.products || []).map(fromOFF).filter(Boolean).filter(f => !mine.some(m => m.key === f.key));
+    bindPick($('searchList'), mine.concat(off));
+    $('searchMsg').textContent = off.length || mine.length ? `${mine.length} saved, ${off.length} from Open Food Facts` : 'No matches. Try fewer words, or add it manually.';
+  } catch {
+    $('searchMsg').textContent = mine.length ? 'Open Food Facts is unreachable; showing your saved foods.' : 'Open Food Facts is unreachable. Add it manually.';
+  }
+};
+
+$('codeForm').onsubmit = e => { e.preventDefault(); lookupBarcode($('codeInput').value); };
+
+$('manualForm').onsubmit = e => {
+  e.preventDefault();
+  const code = $('mCode').value || null;
+  const perItem = $('mPer').value === 'item';
+  const serving = perItem ? null : parseFloat($('mServing').value) || null;
+  const fatv = $('mFat').value === '' ? null : +$('mFat').value;
+  const f = { fat100: fatv, key: code ? 'off:' + code : 'own:' + uid(), code, name: $('mName').value.trim(), brand: '', kcal100: +$('mKcal').value, serving, perItem, own: true };
+  $('manualForm').reset(); $('mCode').value = ''; $('mServingLabel').hidden = false;
+  openPortion(f);
+};
+$('mPer').onchange = () => { $('mServingLabel').hidden = $('mPer').value === 'item'; };
+
+/* ---------- portion step ---------- */
+let cur = null;
+function openPortion(f) {
+  stopScan();
+  cur = Object.assign({}, f);
+  $('pickStep').hidden = true; $('portionStep').hidden = false;
+  $('pName').textContent = f.name;
+  $('pInfo').textContent = `${f.brand ? f.brand + ' · ' : ''}${round(f.kcal100)} kcal ${f.perItem ? 'per item' : 'per 100g'}${f.code ? ' · ' + f.code : ''}`;
+  $('pAmountLabel').firstChild.textContent = f.perItem ? 'Number of items ' : 'Amount (g) ';
+  const def = f.lastGrams || (f.perItem ? 1 : f.serving || 100);
+  $('pGrams').value = def;
+  const quick = f.perItem ? [0.5, 1, 2] : [f.serving, 100, 50, 200].filter((v, i, a) => v && a.indexOf(v) === i);
+  $('pQuick').innerHTML = quick.map(q => `<button type="button" class="chip" data-g="${esc(q)}">${f.perItem ? esc(q) + ' item' + (q === 1 ? '' : 's') : esc(round(q)) + 'g' + (q === f.serving ? ' (portion)' : '')}</button>`).join('');
+  $('pMeal').innerHTML = MEALS.map(m => `<option>${m}</option>`).join('');
+  $('pMeal').value = mealPick || guessMeal();
+  calcPortion();
+  $('pGrams').focus(); $('pGrams').select();
+}
+function guessMeal() { const h = new Date().getHours(); return day !== iso(new Date()) ? 'Snacks' : h < 11 ? 'Breakfast' : h < 15 ? 'Lunch' : h < 21 ? 'Dinner' : 'Snacks'; }
+function calcPortion() {
+  const g = +$('pGrams').value || 0; const m = cur.perItem ? g : g / 100; const k = cur.kcal100 * m;
+  $('pKcal').textContent = round(k);
+  $('pFat').textContent = cur.fat100 != null ? `· ${(cur.fat100 * m).toFixed(1)}g fat` : '· fat unknown';
+  return k;
+}
+$('pGrams').addEventListener('input', calcPortion);
+$('pQuick').addEventListener('click', e => { const b = e.target.closest('[data-g]'); if (b) { $('pGrams').value = b.dataset.g; calcPortion(); } });
+$('pBack').onclick = () => { $('portionStep').hidden = true; $('pickStep').hidden = false; switchTab(curTab); };
+$('portionStep').onsubmit = e => {
+  e.preventDefault();
+  const g = +$('pGrams').value; if (!(g > 0)) return;
+  const kcal = calcPortion();
+  const m = cur.perItem ? g : g / 100;
+  dayData().entries.push({ id: uid(), meal: $('pMeal').value, name: cur.name, brand: cur.brand || '', code: cur.code || null, grams: g, kcal100: cur.kcal100, fat100: cur.fat100 ?? null, fat: cur.fat100 != null ? cur.fat100 * m : null, perItem: !!cur.perItem, kcal, t: Date.now() });
+  remember(Object.assign({}, cur, { lastGrams: g }));
+  save(); closeSheet(); renderDiary(); toast(`Added ${round(kcal)} kcal to ${$('pMeal').value}`);
+};
+
+/* ---------- barcode scanning ---------- */
+let stream = null, scanning = false, zx = null, native = null, lastCode = '';
+async function startScan() {
+  if (scanning) return;
+  const v = $('video');
+  if (!navigator.mediaDevices?.getUserMedia) { $('scanMsg').textContent = 'Camera not available here. Type the barcode instead.'; return; }
+  scanning = true; lastCode = '';
+  $('scanMsg').textContent = 'Point the camera at a barcode.';
+  try {
+    if ('BarcodeDetector' in window) {
+      native = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      if (!scanning) return stopScan();
+      v.srcObject = stream; await v.play();
+      const tick = async () => {
+        if (!scanning) return;
+        try { const r = await native.detect(v); if (r[0]) return gotCode(r[0].rawValue); } catch {}
+        setTimeout(tick, 200);
+      };
+      tick();
+    } else if (window.ZXing) {
+      const hints = new Map();
+      hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8, ZXing.BarcodeFormat.UPC_A, ZXing.BarcodeFormat.UPC_E]);
+      zx = new ZXing.BrowserMultiFormatReader(hints, 300);
+      await zx.decodeFromConstraints({ video: { facingMode: 'environment' }, audio: false }, v, (res) => { if (res && scanning) gotCode(res.getText()); });
+      if (!scanning) stopScan();
+    } else {
+      $('scanMsg').textContent = 'Scanner failed to load. Type the barcode instead.'; scanning = false;
+    }
+  } catch (err) {
+    scanning = false;
+    $('scanMsg').textContent = err && err.name === 'NotAllowedError' ? 'Camera permission was refused. Allow it in Settings › Safari › Camera, or type the barcode.' : 'Could not start the camera. Type the barcode instead.';
+  }
+}
+function stopScan() {
+  scanning = false;
+  try { zx && zx.reset(); } catch {}
+  zx = null;
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  const v = $('video'); if (v) v.srcObject = null;
+}
+function gotCode(code) {
+  if (code === lastCode) return; lastCode = code;
+  if (navigator.vibrate) navigator.vibrate(60);
+  stopScan(); lookupBarcode(code);
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopScan(); });
+
+/* ---------- weight ---------- */
+function renderWeightInputs() {
+  $('wInputs').innerHTML = S.settings.unit === 'st'
+    ? '<input id="wSt" type="number" inputmode="numeric" placeholder="st" aria-label="Stone" min="3" max="60"><input id="wLb" type="number" inputmode="decimal" step="0.1" placeholder="lb" aria-label="Pounds" min="0" max="13.9">'
+    : '<input id="wKg" type="number" inputmode="decimal" step="0.1" placeholder="kg" aria-label="Weight in kg" min="20" max="400">';
+}
+function renderWeight() {
+  if (!$('wDate').value) $('wDate').value = iso(new Date());
+  $('wDate').max = iso(new Date());
+  renderWeightInputs();
+  const ws = [...S.weights].sort((a, b) => a.date < b.date ? -1 : 1);
+  $('wList').innerHTML = ws.length ? [...ws].reverse().map((w, i, arr) => {
+    const prev = arr[i + 1];
+    return `<li class="entry" tabindex="0" data-date="${esc(w.date)}"><span class="name"><b>${esc(fmtW(w.kg))}</b><span class="meta">${esc(parseIso(w.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))}</span></span><span class="meta">${prev ? esc(fmtDelta(w.kg - prev.kg)) : ''}</span></li>`;
+  }).join('') : '<li class="empty">No weigh-ins yet</li>';
+  $('wChange').textContent = ws.length > 1 ? `${fmtDelta(ws[ws.length - 1].kg - ws[0].kg)} since ${parseIso(ws[0].date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : '';
+  drawChart(ws);
+}
+$('weightForm').onsubmit = e => {
+  e.preventDefault();
+  let kg;
+  if (S.settings.unit === 'st') kg = ((+$('wSt').value || 0) * 14 + (+$('wLb').value || 0)) / 2.20462;
+  else kg = +$('wKg').value;
+  if (!(kg > 20 && kg < 400)) { toast('Enter a weight'); return; }
+  const date = $('wDate').value || iso(new Date());
+  S.weights = S.weights.filter(w => w.date !== date).concat({ date, kg: +kg.toFixed(2) });
+  save(); renderWeight(); toast(`Saved ${fmtW(kg)}`);
+};
+$('wList').addEventListener('click', e => {
+  const li = e.target.closest('[data-date]'); if (!li) return;
+  const d = li.dataset.date; const w = S.weights.find(x => x.date === d);
+  ask('Weigh-in ' + d, 'Weight in kg', w.kg.toFixed(1), v => { if (+v > 20) { w.kg = +v; save(); renderWeight(); } },
+    () => { S.weights = S.weights.filter(x => x.date !== d); save(); renderWeight(); });
+});
+const chartObs = new ResizeObserver(() => { if (!$('view-weight').hidden) drawChart([...S.weights].sort((a, b) => a.date < b.date ? -1 : 1)); });
+chartObs.observe($('wChart'));
+function drawChart(ws) {
+  const svg = $('wChart'); const W = svg.clientWidth || 300, H = 200, P = { l: 44, r: 12, t: 12, b: 24 };
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  if (ws.length < 2) { svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="#667080" font-size="13">Add two weigh-ins to see a trend</text>`; return; }
+  const disp = kg => S.settings.unit === 'st' ? kg * 2.20462 : kg;
+  const xs = ws.map(w => parseIso(w.date).getTime()), ys = ws.map(w => disp(w.kg));
+  const x0 = Math.min(...xs), x1 = Math.max(...xs) || x0 + 1;
+  let y0 = Math.min(...ys), y1 = Math.max(...ys); const padY = Math.max(1, (y1 - y0) * 0.15); y0 -= padY; y1 += padY;
+  const X = t => P.l + (W - P.l - P.r) * (x1 === x0 ? 0.5 : (t - x0) / (x1 - x0));
+  const Y = v => P.t + (H - P.t - P.b) * (1 - (v - y0) / (y1 - y0));
+  const ticks = [y0 + padY, (y0 + y1) / 2, y1 - padY];
+  const unit = S.settings.unit === 'st' ? 'lb' : 'kg';
+  const grid = ticks.map(v => `<line x1="${P.l}" x2="${W - P.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="#E0E2D8"/><text x="${P.l - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="11" fill="#667080">${v.toFixed(0)}${unit}</text>`).join('');
+  const path = ws.map((w, i) => `${i ? 'L' : 'M'}${X(xs[i]).toFixed(1)},${Y(ys[i]).toFixed(1)}`).join('');
+  const dots = ws.map((w, i) => `<circle cx="${X(xs[i])}" cy="${Y(ys[i])}" r="3" fill="#263B52"/>`).join('');
+  const fmtD = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  svg.innerHTML = `${grid}<path d="${path}" fill="none" stroke="#263B52" stroke-width="2"/>${dots}
+    <text x="${P.l}" y="${H - 6}" font-size="11" fill="#667080">${fmtD(x0)}</text><text x="${W - P.r}" y="${H - 6}" text-anchor="end" font-size="11" fill="#667080">${fmtD(x1)}</text>`;
+}
+
+/* ---------- settings ---------- */
+function renderSettings() {
+  $('setTarget').value = S.settings.target;
+  $('setAddBurnt').checked = S.settings.addBurnt;
+  $('setFat').value = S.settings.fat;
+  $('setUnit').value = S.settings.unit;
+  $('shortcutUrl').textContent = location.origin + location.pathname + '?burnt=';
+  $('lastHealth').textContent = S.meta.lastHealth ? new Date(S.meta.lastHealth).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'never';
+  $('lastBackup').textContent = S.meta.lastBackup ? 'Last backup: ' + new Date(S.meta.lastBackup).toLocaleDateString('en-GB') : 'No backup yet.';
+}
+$('setTarget').onchange = () => { const v = round(+$('setTarget').value); if (v >= 800 && v <= 6000) { S.settings.target = v; save(); toast('Target saved'); } };
+$('setFat').onchange = () => { const v = +$('setFat').value; if (v >= 0 && v <= 400) { S.settings.fat = v; save(); toast('Fat target saved'); } };
+$('setAddBurnt').onchange = () => { S.settings.addBurnt = $('setAddBurnt').checked; save(); };
+$('setUnit').onchange = () => { S.settings.unit = $('setUnit').value; save(); };
+
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+$('exportJson').onclick = () => { S.meta.lastBackup = new Date().toISOString(); save(); download(`calories-backup-${iso(new Date())}.json`, JSON.stringify(S, null, 1), 'application/json'); renderSettings(); };
+$('exportCsv').onclick = () => {
+  const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const rows = [['date', 'meal', 'food', 'brand', 'amount', 'unit', 'kcal', 'fat_g', 'barcode', 'burnt_that_day']];
+  Object.keys(S.days).sort().forEach(d => S.days[d].entries.forEach(e => rows.push([d, e.meal, e.name, e.brand, e.grams, e.perItem ? 'items' : 'g', round(e.kcal), e.fat != null ? e.fat.toFixed(1) : '', e.code, S.days[d].burnt ?? ''])));
+  download(`calories-diary-${iso(new Date())}.csv`, rows.map(r => r.map(q).join(',')).join('\n'), 'text/csv');
+};
+$('importJson').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (!d || typeof d !== 'object' || !d.days || !d.settings) throw 0;
+    S = Object.assign(blank(), d); S.settings = Object.assign(blank().settings, d.settings);
+    save(); toast('Backup restored'); renderSettings(); renderDiary();
+  } catch { toast("That file isn't a backup from this app"); }
+  e.target.value = '';
+};
+
+/* ---------- boot ---------- */
+renderDiary();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}

@@ -77,6 +77,20 @@
     </div>
   </section>
 
+  <!-- WORKOUTS -->
+  <section id="view-workouts" class="view" hidden>
+    <div class="card">
+      <div class="row wk-head">
+        <button class="icon" id="wkPrev" aria-label="Previous week">‹</button>
+        <div class="wk-title"><h2 id="wkTitle">Week 1</h2><span class="meta" id="wkSub"></span></div>
+        <button class="icon" id="wkNext" aria-label="Next week">›</button>
+      </div>
+      <div id="wkStrip" class="wk-strip" role="tablist" aria-label="Days of the week"></div>
+    </div>
+    <div class="card" id="wkDay"></div>
+    <div class="card" id="wkStats"></div>
+  </section>
+
   <!-- SETTINGS -->
   <section id="view-settings" class="view" hidden>
     <div class="card">
@@ -128,6 +142,7 @@
 
 <nav class="tabs" aria-label="Sections">
   <button data-view="diary" class="on">Diary</button>
+  <button data-view="workouts">Workouts</button>
   <button data-view="weight">Weight</button>
   <button data-view="settings">Settings</button>
 </nav>

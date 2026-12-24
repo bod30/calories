@@ -8,6 +8,7 @@ Live at: https://bod30.github.io/calories/ (once GitHub Pages is on)
 
 - **Diary:** a daily target, four meals, and calories left. Tap an entry to change the amount or delete it.
 - **Adding food:** scan a barcode, search, pick a recent food, or type it in. Barcode and search lookups use [Open Food Facts](https://world.openfoodfacts.org), a free open database. When a product is missing or has no calories, you type in the label once and the app remembers it.
+- **Workouts:** a weekly home-exercise log (strength days, walks, yoga or rest, active recovery) with sets to tick off, walking minutes and a weekly count of core sessions. It syncs with the rest of your data. It does not change your calorie allowance.
 - **Weight:** log weigh-ins in kg or stone and pounds, with a trend chart.
 - **Calories burnt:** comes from an iOS Shortcut (see below) or can be typed in. If you turn on "Add calories burnt to my allowance", it is added to your target.
 - **Your data** is kept in the browser on each device. If you connect Google Drive, it also goes to a private file in your Drive that only this app can see, and your devices stay in step. Otherwise nothing leaves the device except barcode and search lookups to Open Food Facts.

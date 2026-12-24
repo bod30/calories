@@ -12,11 +12,12 @@ const round = n => Math.round(n);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* ---------- storage ---------- */
-const blank = () => ({ settings: { target: 1810, fat: 78.2, addBurnt: true, unit: 'kg' }, settingsAt: 0, days: {}, weights: [], foods: {}, deleted: {}, meta: {} });
+const blank = () => ({ settings: { target: 1810, fat: 78.2, addBurnt: true, unit: 'kg' }, settingsAt: 0, days: {}, weights: [], foods: {}, workouts: {}, deleted: {}, meta: {} });
 let S;
 try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { S = blank(); }
 S.settings = Object.assign(blank().settings, S.settings);
 S.deleted ||= {};
+S.workouts ||= {};
 const save = (fromSync) => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save: storage full or blocked'); } if (!fromSync) window.CTSync?.changed(); };
 const touchSettings = () => { S.settingsAt = Date.now(); };
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
@@ -142,6 +143,7 @@ function showView(v) {
   document.querySelectorAll('.view').forEach(s => s.hidden = s.id !== 'view-' + v);
   $('addBtn').hidden = v !== 'diary';
   document.querySelector('.top').hidden = v !== 'diary';
+  if (v === 'workouts') renderWorkouts();
   if (v === 'weight') renderWeight();
   if (v === 'settings') renderSettings();
 }
@@ -396,6 +398,119 @@ function drawChart(ws) {
     <text x="${P.l}" y="${H - 6}" font-size="11" fill="#667080">${fmtD(x0)}</text><text x="${W - P.r}" y="${H - 6}" text-anchor="end" font-size="11" fill="#667080">${fmtD(x1)}</text>`;
 }
 
+/* ---------- workouts ---------- */
+// One record per date in S.workouts: { warm, sets:{key:n}, stretch, walkMin, effort, yoga, act, actMin, note, u }
+const WDAY = { 1: ['strength', 'Strength day'], 2: ['walk', 'Walking day'], 3: ['yoga', 'Yoga or rest'], 4: ['strength', 'Strength day'], 5: ['walk', 'Walking day'], 6: ['recovery', 'Active recovery'], 0: ['rest', 'Full rest'] };
+const WEX = [
+  ['pushup', 'Wall push-ups', '8–10 reps', 'Arm’s length from the wall. Push away slowly.'],
+  ['squat', 'Chair squats', '8–10 reps', 'Stand fully without pushing off your hands. Sit back slowly.'],
+  ['bridge', 'Glute bridges', '10 reps', 'Squeeze at the top. Lower slowly.'],
+  ['row', 'Standing band row', '10 reps', 'Band round a door handle, elbows back. No band yet: squeeze your shoulder blades for 3 seconds.'],
+  ['deadbug', 'Dead bug', '8 reps each side', 'Keep your lower back flat on the floor.'],
+  ['calf', 'Calf raises', '12 reps', 'Hold a chair for balance. Rise slowly, lower slowly.'],
+];
+const WSTRETCH = ['Chest and shoulders, in a doorway', 'Upper back, hands clasped and pushed away', 'Hip flexor, kneeling on a cushion', 'Hamstring, seated on the edge of a chair', 'Glutes, seated figure 4', 'Calf, against a wall', 'Neck, ear towards shoulder (never roll your head back)'];
+const WACT = { walk: 'Leisure walk', garden: 'Gardening', swim: 'Swimming', other: 'Something else' };
+const WEFFORT = { easy: 'Easy', brisk: 'Brisk', hard: 'Hard' };
+const setsFor = w => w <= 2 ? 1 : w <= 4 ? 2 : 3;
+const walkFor = w => w <= 2 ? 30 : 35;
+const mondayOf = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const weekOf = d => Math.max(1, Math.round((mondayOf(d) - (S.settings.wstart ? parseIso(S.settings.wstart) : mondayOf(new Date()))) / (7 * 864e5)) + 1);
+const wtype = k => WDAY[parseIso(k).getDay()][0];
+const getW = k => S.workouts[k] || {};
+let wkSel = iso(new Date());
+
+function wstatus(k) {
+  const d = getW(k), t = wtype(k), w = weekOf(parseIso(k));
+  if (t === 'rest') return 'rest';
+  if (t === 'strength') {
+    const n = setsFor(w), sets = d.sets || {};
+    const full = WEX.filter(e => (sets[e[0]] || 0) >= n).length;
+    if (full === WEX.length) return 'done';
+    return (WEX.some(e => sets[e[0]] > 0) || d.warm || d.stretch) ? 'part' : 'none';
+  }
+  if (t === 'walk') { const m = d.walkMin || 0; return m >= walkFor(w) ? 'done' : (m > 0 || d.stretch) ? 'part' : 'none'; }
+  if (t === 'yoga') return d.yoga ? 'done' : 'none';
+  if (t === 'recovery') return d.act ? 'done' : 'none';
+  return 'none';
+}
+const isCore = k => { const t = wtype(k); return t === 'strength' || t === 'walk'; };
+const weekKeys = mon => Array.from({ length: 7 }, (_, i) => iso(addDays(mon, i)));
+
+function editW(k, fn, quiet) {
+  const o = JSON.parse(JSON.stringify(S.workouts[k] || {}));
+  fn(o); o.u = Date.now(); S.workouts[k] = o;
+  if (!S.settings.wstart) { S.settings.wstart = iso(mondayOf(parseIso(k))); touchSettings(); }
+  save(); if (!quiet) renderWorkouts();
+}
+
+const check = (a, on, label) => `<button type="button" class="wk-check" data-a="${a}" aria-pressed="${on ? 'true' : 'false'}"><span class="box" aria-hidden="true"></span><span>${label}</span></button>`;
+const pill = (a, v, on, label) => `<button type="button" class="chip" data-a="${a}" data-v="${v}" aria-pressed="${on ? 'true' : 'false'}"${on ? ' style="background:var(--navy);color:#fff;border-color:var(--navy)"' : ''}>${label}</button>`;
+
+function renderWorkouts() {
+  const today = iso(new Date()), sel = parseIso(wkSel), mon = mondayOf(sel), w = weekOf(sel), keys = weekKeys(mon);
+  const fmtD = d => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  $('wkTitle').textContent = `Week ${w}`;
+  $('wkSub').textContent = `${fmtD(mon)} to ${fmtD(addDays(mon, 6))}`;
+  $('wkStrip').innerHTML = keys.map(k => {
+    const d = parseIso(k), st = wstatus(k);
+    return `<button type="button" class="wk-d${k === wkSel ? ' sel' : ''}${k === today ? ' today' : ''}" data-day="${k}" aria-label="${esc(d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))}, ${st === 'done' ? 'done' : st === 'part' ? 'started' : st === 'rest' ? 'rest day' : 'not done'}"><span>${d.toLocaleDateString('en-GB', { weekday: 'short' })}</span><b>${d.getDate()}</b><span class="dot ${st}"></span></button>`;
+  }).join('');
+
+  const d = getW(wkSel), t = wtype(wkSel), n = setsFor(w), m = walkFor(w), sets = d.sets || {};
+  const head = `<h2>${esc(WDAY[sel.getDay()][1])}</h2><p class="meta" style="margin:0 0 8px">${esc(sel.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }))}</p>`;
+  let body = '';
+  if (t === 'strength') {
+    body = `<p class="meta">${n} set${n > 1 ? 's' : ''} of each exercise this week. Tap a number when you finish that set.</p>`
+      + check('warm', d.warm, 'Warm-up done (5 minutes)')
+      + WEX.map(e => `<div class="wk-ex"><b>${esc(e[1])}</b> <span class="meta">${esc(e[2])}</span><p class="cue">${esc(e[3])}</p><div class="pips">${Array.from({ length: n }, (_, i) => `<button type="button" class="pip" data-a="set" data-k="${e[0]}" data-i="${i + 1}" aria-pressed="${(sets[e[0]] || 0) > i}" aria-label="${esc(e[1])} set ${i + 1}">${i + 1}</button>`).join('')}</div></div>`).join('')
+      + check('stretch', d.stretch, 'Cool-down stretches done')
+      + `<ul class="wk-stretch">${WSTRETCH.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
+  } else if (t === 'walk') {
+    const cur = d.walkMin || 0;
+    body = `<p class="meta">Target ${m} minutes at a pace where you can talk but not sing.</p>`
+      + `<label class="field">Minutes walked<input id="wkMin" type="number" inputmode="numeric" min="0" max="300" value="${cur || ''}" placeholder="0"></label>`
+      + `<p class="meta" style="margin:0 0 8px">${cur} of ${m} minutes${cur >= m ? ' · target reached' : ''}</p>`
+      + `<div class="row wrap">${Object.entries(WEFFORT).map(([v, l]) => pill('eff', v, d.effort === v, l)).join('')}</div>`
+      + check('stretch', d.stretch, 'Stretches after the walk done');
+  } else if (t === 'yoga') {
+    body = '<p class="meta">Gentle yoga for 20 to 30 minutes, or take the day off.</p>' + check('yoga', d.yoga, 'Yoga done');
+  } else if (t === 'recovery') {
+    body = '<p class="meta">Something easy and enjoyable.</p>'
+      + `<div class="row wrap">${Object.entries(WACT).map(([v, l]) => pill('act', v, d.act === v, l)).join('')}</div>`
+      + (d.act ? `<label class="field">Minutes (optional)<input id="wkActMin" type="number" inputmode="numeric" min="0" max="600" value="${d.actMin || ''}"></label>` : '');
+  } else {
+    body = '<p class="meta">Full rest. Nothing to log.</p>';
+  }
+  const note = t === 'rest' ? '' : `<label class="field">Notes<textarea id="wkNote" class="wk-note" placeholder="How did it feel?">${esc(d.note || '')}</textarea></label>`;
+  $('wkDay').innerHTML = head + body + note;
+
+  const core = keys.filter(k => isCore(k) && wstatus(k) === 'done').length;
+  const mins = keys.reduce((a, k) => a + (wtype(k) === 'walk' ? (getW(k).walkMin || 0) : 0), 0);
+  const total = Object.keys(S.workouts).filter(k => /^\d{4}-\d\d-\d\d$/.test(k) && isCore(k) && wstatus(k) === 'done').length;
+  $('wkStats').innerHTML = `<h3>This week</h3><div class="wk-stats"><div><b>${core}<span class="meta"> / 4</span></b><span class="meta">core sessions</span></div><div><b>${mins}</b><span class="meta">walking minutes</span></div><div><b>${total}</b><span class="meta">sessions in total</span></div></div>`
+    + `<p class="meta" style="margin-bottom:0">Core sessions are the two strength days and two walks. Workouts are not added to your calorie allowance. Calories burnt come from Apple Health on the Diary tab.</p>`;
+}
+
+$('wkStrip').addEventListener('click', e => { const b = e.target.closest('[data-day]'); if (b) { wkSel = b.dataset.day; renderWorkouts(); } });
+$('wkPrev').onclick = () => { wkSel = iso(addDays(parseIso(wkSel), -7)); renderWorkouts(); };
+$('wkNext').onclick = () => { wkSel = iso(addDays(parseIso(wkSel), 7)); renderWorkouts(); };
+$('wkDay').addEventListener('click', e => {
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  const a = b.dataset.a, k = wkSel;
+  if (a === 'set') editW(k, o => { o.sets ||= {}; const i = +b.dataset.i; o.sets[b.dataset.k] = (o.sets[b.dataset.k] || 0) === i ? i - 1 : i; });
+  else if (a === 'warm' || a === 'stretch' || a === 'yoga') editW(k, o => { o[a] = !o[a]; });
+  else if (a === 'eff') editW(k, o => { o.effort = o.effort === b.dataset.v ? null : b.dataset.v; });
+  else if (a === 'act') editW(k, o => { o.act = o.act === b.dataset.v ? null : b.dataset.v; });
+});
+$('wkDay').addEventListener('change', e => {
+  const id = e.target.id, k = wkSel;
+  if (id === 'wkMin') editW(k, o => { o.walkMin = Math.max(0, Math.min(300, Math.round(+e.target.value || 0))); });
+  else if (id === 'wkActMin') editW(k, o => { o.actMin = Math.max(0, Math.min(600, Math.round(+e.target.value || 0))) || null; });
+  else if (id === 'wkNote') editW(k, o => { o.note = e.target.value.slice(0, 1000); }, true);
+});
+
 /* ---------- settings ---------- */
 function renderSettings() {
   $('setTarget').value = S.settings.target;
@@ -429,7 +544,7 @@ $('importJson').onchange = async e => {
   try {
     const d = JSON.parse(await f.text());
     if (!d || typeof d !== 'object' || !d.days || !d.settings) throw 0;
-    S = Object.assign(blank(), d); S.settings = Object.assign(blank().settings, d.settings); S.deleted ||= {};
+    S = Object.assign(blank(), d); S.settings = Object.assign(blank().settings, d.settings); S.deleted ||= {}; S.workouts ||= {};
     save(); toast('Backup restored'); renderSettings(); renderDiary();
   } catch { toast("That file isn't a backup from this app"); }
   e.target.value = '';
@@ -438,7 +553,7 @@ $('importJson').onchange = async e => {
 /* ---------- hooks for sync.js ---------- */
 window.CT = {
   get: () => S,
-  replace: next => { S = next; S.settings = Object.assign(blank().settings, S.settings); S.deleted ||= {}; save(true); renderDiary(); if (!$('view-weight').hidden) renderWeight(); if (!$('view-settings').hidden) renderSettings(); },
+  replace: next => { S = next; S.settings = Object.assign(blank().settings, S.settings); S.deleted ||= {}; S.workouts ||= {}; save(true); renderDiary(); if (!$('view-workouts').hidden) renderWorkouts(); if (!$('view-weight').hidden) renderWeight(); if (!$('view-settings').hidden) renderSettings(); },
   toast,
 };
 

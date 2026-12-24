@@ -90,6 +90,7 @@ function renderDiary() {
   $('ringFill').style.strokeDashoffset = String(326.7 * (1 - frac));
   document.querySelector('.ring').classList.toggle('over', t.left < 0);
 
+  renderWkToday();
   $('meals').innerHTML = MEALS.map(m => {
     const es = dd.entries.filter(e => e.meal === m);
     const sum = es.reduce((a, e) => a + e.kcal, 0);
@@ -442,7 +443,7 @@ function editW(k, fn, quiet) {
   const o = JSON.parse(JSON.stringify(S.workouts[k] || {}));
   fn(o); o.u = Date.now(); S.workouts[k] = o;
   if (!S.settings.wstart) { S.settings.wstart = iso(mondayOf(parseIso(k))); touchSettings(); }
-  save(); if (!quiet) renderWorkouts();
+  save(); renderWkToday(); if (!quiet) renderWorkouts();
 }
 
 const check = (a, on, label) => `<button type="button" class="wk-check" data-a="${a}" aria-pressed="${on ? 'true' : 'false'}"><span class="box" aria-hidden="true"></span><span>${label}</span></button>`;
@@ -493,6 +494,14 @@ function renderWorkouts() {
     + `<p class="meta" style="margin-bottom:0">Core sessions are the two strength days and two walks. Workouts are not added to your calorie allowance. Calories burnt come from Apple Health on the Diary tab.</p>`;
 }
 
+function renderWkToday() {
+  const k = day, st = wstatus(k), t = wtype(k), d = getW(k), w = weekOf(parseIso(k));
+  const name = WDAY[parseIso(k).getDay()][1];
+  let txt = st === 'done' ? 'Done' : st === 'rest' ? 'Rest day' : st === 'part' ? 'Started' : 'Not started';
+  if (t === 'walk' && st !== 'done' && st !== 'rest') txt += ` · ${d.walkMin || 0} of ${walkFor(w)} min`;
+  $('wkToday').innerHTML = `<span class="l"><span class="meta">${k === iso(new Date()) ? 'Workout today' : 'Workout that day'}</span><b>${esc(name)}</b></span><span class="st ${st}">${esc(txt)}${st === 'done' ? ' ✓' : ' ›'}</span>`;
+}
+$('wkToday').onclick = () => { wkSel = day; showView('workouts'); };
 $('wkStrip').addEventListener('click', e => { const b = e.target.closest('[data-day]'); if (b) { wkSel = b.dataset.day; renderWorkouts(); } });
 $('wkPrev').onclick = () => { wkSel = iso(addDays(parseIso(wkSel), -7)); renderWorkouts(); };
 $('wkNext').onclick = () => { wkSel = iso(addDays(parseIso(wkSel), 7)); renderWorkouts(); };

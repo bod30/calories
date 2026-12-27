@@ -470,8 +470,24 @@ function renderWeight() {
     return `<li class="entry" tabindex="0" data-date="${esc(w.date)}"><span class="name"><b>${esc(fmtW(w.kg))}</b><span class="meta">${esc(parseIso(w.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))}</span></span><span class="meta">${prev ? esc(fmtDelta(w.kg - prev.kg)) : ''}</span></li>`;
   }).join('') : '<li class="empty">No weigh-ins yet</li>';
   $('wChange').textContent = ws.length > 1 ? `${fmtDelta(ws[ws.length - 1].kg - ws[0].kg)} since ${parseIso(ws[0].date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : '';
+  renderBmi(ws[ws.length - 1]);
   drawChart(ws);
 }
+// Standard adult BMI bands. settings.height is in cm.
+const BMI = [[18.5, 'Underweight'], [25, 'Healthy weight'], [30, 'Overweight'], [Infinity, 'Obese']];
+function renderBmi(latest) {
+  const cm = S.settings.height;
+  if (!cm || !latest) {
+    $('bmi').innerHTML = `<h3>BMI</h3><p class="meta">${cm ? 'Log a weigh-in to see your BMI.' : 'Add your height to see your BMI here.'}</p>${cm ? '' : '<button type="button" class="btn" id="bmiAdd">Add height</button>'}`;
+    return;
+  }
+  const m2 = (cm / 100) ** 2, bmi = Math.round(latest.kg / m2 * 10) / 10;
+  const band = BMI.find(b => bmi < b[0])[1];
+  $('bmi').innerHTML = `<h3>BMI</h3><p class="bmi-n"><b class="big">${bmi.toFixed(1)}</b> <span>${band}</span></p>
+    <p class="meta">From your ${esc(parseIso(latest.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }))} weigh-in. For your height, a healthy BMI (18.5 to 24.9) is about ${fmtW(18.5 * m2)} to ${fmtW(24.9 * m2)}.</p>
+    <p class="meta" style="margin-bottom:0">BMI is a rough guide for adults. It can't tell muscle from fat, and for people of Asian, Middle Eastern, Black African or African-Caribbean background the NHS counts 23 as overweight and 27.5 as obese.</p>`;
+}
+$('bmi').addEventListener('click', e => { if (e.target.id === 'bmiAdd') { showView('settings'); $('setHeight').querySelector('input').focus(); } });
 $('weightForm').onsubmit = e => {
   e.preventDefault();
   let kg;
@@ -708,6 +724,10 @@ function renderSettings() {
   $('setAddBurnt').checked = S.settings.addBurnt;
   $('setFat').value = S.settings.fat;
   $('setUnit').value = S.settings.unit;
+  const cm = S.settings.height, inches = cm ? Math.round(cm / 2.54 * 2) / 2 : 0;
+  $('setHeight').innerHTML = S.settings.unit === 'st'
+    ? `<input id="hFt" type="number" inputmode="numeric" min="3" max="8" placeholder="ft" aria-label="Height, feet" value="${cm ? Math.floor(inches / 12) : ''}"><span>ft</span><input id="hIn" type="number" inputmode="decimal" step="0.5" min="0" max="11.5" placeholder="in" aria-label="Height, inches" value="${cm ? inches % 12 : ''}"><span>in</span>`
+    : `<input id="hCm" type="number" inputmode="decimal" step="0.5" min="100" max="250" placeholder="cm" aria-label="Height in cm" value="${cm ? Math.round(cm * 2) / 2 : ''}"><span>cm</span>`;
   $('shortcutUrl').textContent = location.origin + location.pathname + '?burnt=';
   $('lastHealth').textContent = S.meta.lastHealth ? new Date(S.meta.lastHealth).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'never';
   $('lastBackup').textContent = S.meta.lastBackup ? 'Last backup: ' + new Date(S.meta.lastBackup).toLocaleDateString('en-GB') : 'No backup yet.';
@@ -715,7 +735,15 @@ function renderSettings() {
 $('setTarget').onchange = () => { const v = round(+$('setTarget').value); if (v >= 800 && v <= 6000) { changeGoal({ target: v }); toast('Target saved'); } };
 $('setFat').onchange = () => { const v = +$('setFat').value; if (v >= 0 && v <= 400) { changeGoal({ fat: v }); toast('Fat target saved'); } };
 $('setAddBurnt').onchange = () => changeGoal({ addBurnt: $('setAddBurnt').checked });
-$('setUnit').onchange = () => { S.settings.unit = $('setUnit').value; touchSettings(); save(); };
+$('setUnit').onchange = () => { S.settings.unit = $('setUnit').value; touchSettings(); save(); renderSettings(); };
+$('setHeight').addEventListener('change', () => {
+  const st = S.settings.unit === 'st';
+  // Wait for both boxes, so that typing the feet doesn't save a height without the inches.
+  if (st && ($('hFt').value === '') !== ($('hIn').value === '')) return;
+  const cm = st ? ((+$('hFt').value || 0) * 12 + (+$('hIn').value || 0)) * 2.54 : +$('hCm').value;
+  if (cm && !(cm >= 100 && cm <= 250)) { toast('Check that height'); return; }
+  S.settings.height = cm ? +cm.toFixed(2) : null; touchSettings(); save(); toast(cm ? 'Height saved' : 'Height removed');
+});
 
 function download(name, text, type) {
   const a = document.createElement('a');

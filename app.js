@@ -12,12 +12,13 @@ const round = n => Math.round(n);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* ---------- storage ---------- */
-const blank = () => ({ settings: { target: 1810, fat: 78.2, addBurnt: true, unit: 'kg' }, settingsAt: 0, days: {}, weights: [], foods: {}, workouts: {}, deleted: {}, meta: {} });
+const blank = () => ({ settings: { target: 1810, fat: 78.2, addBurnt: true, unit: 'kg' }, settingsAt: 0, days: {}, weights: [], foods: {}, workouts: {}, savedMeals: {}, deleted: {}, meta: {} });
 let S;
 try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { S = blank(); }
 S.settings = Object.assign(blank().settings, S.settings);
 S.deleted ||= {};
 S.workouts ||= {};
+S.savedMeals ||= {};
 const save = (fromSync) => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save: storage full or blocked'); } if (!fromSync) window.CTSync?.changed(); };
 const touchSettings = () => { S.settingsAt = Date.now(); };
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
@@ -26,8 +27,31 @@ let day = iso(new Date());
 const dayData = (d = day) => (S.days[d] ||= { entries: [], burnt: null });
 
 /* ---------- toast ---------- */
-let tt;
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 2600); }
+let tt, toastUndo = null;
+const hideToast = () => { toastUndo = null; $('toast').classList.remove('show', 'act'); };
+// Pass undo to offer an Undo button, which stays up for longer.
+function toast(msg, undo) {
+  toastUndo = undo || null;
+  $('toastMsg').textContent = msg; $('toastUndo').hidden = !undo;
+  $('toast').classList.add('show'); $('toast').classList.toggle('act', !!undo);
+  clearTimeout(tt); tt = setTimeout(hideToast, undo ? 8000 : 2600);
+}
+$('toastUndo').onclick = () => { const f = toastUndo; clearTimeout(tt); hideToast(); f && f(); };
+
+/* ---------- delete and undo ---------- */
+// A restored item needs a newer time than its deletion, or the next Drive sync would delete it again.
+const stampAfter = key => Math.max(Date.now(), (S.deleted[key] || 0) + 1);
+const bury = key => { S.deleted[key] = Date.now(); };
+function removeEntries(d, ids) {
+  const dd = dayData(d);
+  dd.entries = dd.entries.filter(x => !ids.includes(x.id)); ids.forEach(bury);
+}
+function restoreEntry(d, en, at) {
+  const dd = dayData(d);
+  if (dd.entries.some(x => x.id === en.id)) return;
+  dd.entries.splice(at, 0, Object.assign({}, en, { u: stampAfter(en.id) }));
+  delete S.deleted[en.id];
+}
 
 /* ---------- Apple Health via Shortcut: ?burnt=NNN[&date=YYYY-MM-DD] ---------- */
 (function readIncoming() {
@@ -56,14 +80,32 @@ const fmtDelta = kg => {
   return S.settings.unit === 'st' ? `${sign}${(a * 2.20462).toFixed(1)} lb` : `${sign}${a.toFixed(1)} kg`;
 };
 
+/* ---------- goals ---------- */
+// settings.goals keeps earlier goals as [{ from, target, fat, addBurnt }], oldest first, so that
+// changing a goal doesn't re-mark past days. It stays empty until a goal is first changed.
+function goalFor(d) {
+  const gs = S.settings.goals || [];
+  if (!gs.length || d >= iso(new Date())) return S.settings;
+  return [...gs].reverse().find(g => g.from <= d) || gs[0];
+}
+function changeGoal(change) {
+  const pick = s => ({ target: s.target, fat: s.fat, addBurnt: s.addBurnt });
+  const today = iso(new Date());
+  const old = S.settings.goals?.length ? S.settings.goals : [{ from: '', ...pick(S.settings) }];
+  Object.assign(S.settings, change);
+  S.settings.goals = old.filter(g => g.from !== today).concat({ from: today, ...pick(S.settings) });
+  touchSettings(); save(); renderDiary();
+}
+
 /* ---------- diary render ---------- */
 function totals(d = day) {
-  const dd = dayData(d);
+  const dd = S.days[d] || { entries: [], burnt: null };
+  const goal = goalFor(d);
   const eaten = dd.entries.reduce((a, e) => a + e.kcal, 0);
   const burnt = dd.burnt || 0;
-  const allowance = S.settings.target + (S.settings.addBurnt ? burnt : 0);
+  const allowance = goal.target + (goal.addBurnt ? burnt : 0);
   const fat = dd.entries.reduce((a, e) => a + (e.fat || 0), 0);
-  return { eaten, burnt, allowance, left: allowance - eaten, fat, fatLeft: S.settings.fat - fat };
+  return { eaten, burnt, allowance, left: allowance - eaten, fat, fatLeft: goal.fat - fat, goal };
 }
 
 function renderDiary() {
@@ -78,14 +120,14 @@ function renderDiary() {
   const t = totals();
   const dd = dayData();
   const f1 = n => (Math.round(n * 10) / 10).toFixed(1);
-  $('fGoal').textContent = f1(S.settings.fat); $('fEaten').textContent = f1(t.fat); $('fLeft').textContent = f1(t.fatLeft);
-  $('sTarget').textContent = round(S.settings.target).toLocaleString('en-GB');
+  $('fGoal').textContent = f1(t.goal.fat); $('fEaten').textContent = f1(t.fat); $('fLeft').textContent = f1(t.fatLeft);
+  $('sTarget').textContent = round(t.goal.target).toLocaleString('en-GB');
   $('sLeft').textContent = round(t.left).toLocaleString('en-GB');
   $('sLeft').closest('tr').classList.toggle('over', t.left < 0);
   $('remaining').textContent = Math.abs(round(t.left)).toLocaleString('en-GB');
   $('remainingLabel').textContent = t.left >= 0 ? 'kcal left' : 'kcal over';
   $('sEaten').textContent = round(t.eaten).toLocaleString('en-GB');
-  $('sBurnt').textContent = dd.burnt == null ? '–' : round(dd.burnt).toLocaleString('en-GB') + (S.settings.addBurnt ? '' : ' (not added)');
+  $('sBurnt').textContent = dd.burnt == null ? '–' : round(dd.burnt).toLocaleString('en-GB') + (t.goal.addBurnt ? '' : ' (not added)');
   const frac = Math.min(1, t.allowance ? t.eaten / t.allowance : 0);
   $('ringFill').style.strokeDashoffset = String(326.7 * (1 - frac));
   document.querySelector('.ring').classList.toggle('over', t.left < 0);
@@ -96,9 +138,68 @@ function renderDiary() {
     const sum = es.reduce((a, e) => a + e.kcal, 0);
     const fs = es.reduce((a, e) => a + (e.fat || 0), 0);
     return `<div class="card"><div class="meal-head"><span class="mt"><button class="addm" data-meal="${m}" aria-label="Add to ${m}">+</button><h3>${m}</h3></span><span class="meta">${round(sum)} kcal · ${fs.toFixed(1)}g fat</span></div>
-      <ul class="list">${es.length ? es.map(e => `<li class="entry" tabindex="0" data-id="${esc(e.id)}"><span class="name"><b>${esc(e.name)}</b><span class="meta">${esc(e.brand ? e.brand + ' · ' : '')}${e.perItem ? esc(e.grams) + ' × item' : esc(round(e.grams)) + 'g'}</span></span><span class="kc">${round(e.kcal)}</span></li>`).join('') : '<li class="empty">Nothing yet</li>'}</ul></div>`;
+      <ul class="list">${es.length ? es.map(e => `<li class="entry" tabindex="0" data-id="${esc(e.id)}"><span class="name"><b>${esc(e.name)}</b><span class="meta">${esc(e.brand ? e.brand + ' · ' : '')}${e.perItem ? esc(e.grams) + ' × item' : esc(round(e.grams)) + 'g'}</span></span><span class="kc">${round(e.kcal)}</span></li>`).join('') : '<li class="empty">Nothing yet</li>'}</ul>${mealActions(m, es)}</div>`;
   }).join('');
 }
+
+/* ---------- saved meals and copying ---------- */
+// S.savedMeals[id] = { id, name, meal, items: [entry without id, meal or times], u }
+const prevDay = () => iso(addDays(parseIso(day), -1));
+const kcalOf = items => round(items.reduce((a, e) => a + e.kcal, 0)).toLocaleString('en-GB');
+const plain = e => ({ name: e.name, brand: e.brand || '', code: e.code || null, grams: e.grams, kcal100: e.kcal100, fat100: e.fat100 ?? null, fat: e.fat ?? null, perItem: !!e.perItem, kcal: e.kcal });
+// What the day before had for this meal that isn't already here.
+function toCopy(m) {
+  const same = (a, b) => a.name === b.name && a.brand === b.brand && a.grams === b.grams && a.kcal === b.kcal;
+  const have = dayData().entries.filter(e => e.meal === m).map(plain);
+  return (S.days[prevDay()]?.entries || []).filter(e => e.meal === m).map(plain).filter(x => {
+    const i = have.findIndex(h => same(h, x));
+    if (i >= 0) have.splice(i, 1);
+    return i < 0;
+  });
+}
+function mealActions(m, es) {
+  const items = toCopy(m);
+  const from = day === iso(new Date()) ? 'yesterday' : 'the day before';
+  const copy = items.length ? `<button type="button" class="chip" data-copy="${m}">Copy from ${from} · ${kcalOf(items)} kcal</button>` : '';
+  const keep = es.length ? `<button type="button" class="chip" data-keep="${m}">Save as a meal</button>` : '';
+  return copy || keep ? `<div class="row wrap meal-acts">${copy}${keep}</div>` : '';
+}
+function addItems(items, m) {
+  const d = day, t = Date.now();
+  const added = items.map((x, i) => Object.assign({}, x, { id: uid(), meal: m, t: t + i }));
+  dayData(d).entries.push(...added);
+  save(); renderDiary();
+  toast(`Added ${kcalOf(items)} kcal to ${m}`, () => { removeEntries(d, added.map(x => x.id)); save(); renderDiary(); });
+}
+function keepMeal(m) {
+  const items = dayData().entries.filter(e => e.meal === m).map(plain);
+  const first = items.slice(0, 2).map(x => x.name).join(', ').slice(0, 60);
+  askText('Save as a meal', 'Name', first, v => {
+    const name = v.trim(); if (!name) { toast('Give the meal a name'); return; }
+    const old = Object.values(S.savedMeals).find(x => x.name.toLowerCase() === name.toLowerCase());
+    const id = old ? old.id : 'm:' + uid();
+    S.savedMeals[id] = { id, name, meal: m, items, u: Date.now() };
+    save();
+    if (old) toast(`Replaced “${name}”`, () => { S.savedMeals[id] = Object.assign({}, old, { u: Date.now() }); save(); });
+    else toast('Saved. Find it under Add food › Meals');
+  });
+}
+function renderSaved() {
+  const ms = Object.values(S.savedMeals).sort((a, b) => a.name.localeCompare(b.name));
+  $('savedList').innerHTML = ms.map(x => `<li><button type="button" class="saved-add" data-add="${esc(x.id)}"><b>${esc(x.name)}</b><span class="meta">${x.items.length} item${x.items.length === 1 ? '' : 's'} · ${kcalOf(x.items)} kcal · adds to ${esc(mealPick || x.meal)}</span></button><button type="button" class="icon" data-drop="${esc(x.id)}" aria-label="Delete saved meal ${esc(x.name)}">✕</button></li>`).join('')
+    || '<li class="empty">No saved meals yet. Log a meal in the diary, then tap “Save as a meal” under it.</li>';
+}
+$('savedList').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const x = S.savedMeals[b.dataset.add || b.dataset.drop]; if (!x) return;
+  if (b.dataset.add) { closeSheet(); addItems(x.items, mealPick || x.meal); return; }
+  delete S.savedMeals[x.id]; bury(x.id); save(); renderSaved();
+  toast('Meal deleted', () => { S.savedMeals[x.id] = Object.assign({}, x, { u: stampAfter(x.id) }); delete S.deleted[x.id]; save(); renderSaved(); });
+});
+$('meals').addEventListener('click', e => {
+  const b = e.target.closest('[data-copy],[data-keep]'); if (!b) return;
+  if (b.dataset.copy) addItems(toCopy(b.dataset.copy), b.dataset.copy); else keepMeal(b.dataset.keep);
+});
 
 $('meals').addEventListener('click', e => { const b = e.target.closest('.addm'); if (b) { mealPick = b.dataset.meal; openSheet(); return; } const li = e.target.closest('.entry'); if (li) editEntry(li.dataset.id); });
 $('meals').addEventListener('keydown', e => { if (e.key === 'Enter') { const li = e.target.closest('.entry'); if (li) editEntry(li.dataset.id); } });
@@ -111,10 +212,15 @@ let dlgCb = null, dlgDel = null;
 function ask(title, label, value, cb, onDelete, paste) {
   $('dlgPaste').hidden = !paste;
   $('dlgTitle').textContent = title; $('dlgLabel').textContent = label;
+  $('dlgInput').type = 'number'; $('dlgInput').inputMode = 'decimal';
   $('dlgInput').value = value ?? '';
   dlgCb = cb; dlgDel = onDelete || null;
   $('dlgDelete').hidden = !onDelete;
   $('dlg').hidden = false; $('dlgInput').focus();
+}
+function askText(title, label, value, cb) {
+  ask(title, label, '', cb);
+  const i = $('dlgInput'); i.type = 'text'; i.inputMode = 'text'; i.value = value; i.select();
 }
 const closeDlg = () => { $('dlg').hidden = true; dlgCb = dlgDel = null; };
 $('dlgForm').onsubmit = e => { e.preventDefault(); const v = $('dlgInput').value; const cb = dlgCb; closeDlg(); cb && cb(v); };
@@ -130,11 +236,15 @@ $('editBurnt').onclick = () => ask('Calories burnt', 'kcal burnt today (Apple He
 }, null, true);
 
 function editEntry(id) {
-  const dd = dayData(); const en = dd.entries.find(x => x.id === id); if (!en) return;
+  const d = day, dd = dayData(); const en = dd.entries.find(x => x.id === id); if (!en) return;
   ask(en.name, en.perItem ? 'Number of items' : 'Amount in grams', en.grams, v => {
     const g = +v; if (!(g > 0)) return;
     en.grams = g; const k = en.perItem ? g : g / 100; en.kcal = en.kcal100 * k; if (en.fat100 != null) en.fat = en.fat100 * k; en.u = Date.now(); save(); renderDiary();
-  }, () => { dd.entries = dd.entries.filter(x => x.id !== id); S.deleted[id] = Date.now(); save(); renderDiary(); toast('Removed'); });
+  }, () => {
+    const at = dayData(d).entries.findIndex(x => x.id === id);
+    removeEntries(d, [id]); save(); renderDiary();
+    toast(`Removed ${en.name}`, () => { restoreEntry(d, en, Math.max(0, at)); save(); renderDiary(); });
+  });
 }
 
 /* ---------- tabs ---------- */
@@ -144,6 +254,7 @@ function showView(v) {
   document.querySelectorAll('.view').forEach(s => s.hidden = s.id !== 'view-' + v);
   $('addBtn').hidden = v !== 'diary';
   document.querySelector('.top').hidden = v !== 'diary';
+  if (v === 'history') renderHistory();
   if (v === 'workouts') renderWorkouts();
   if (v === 'weight') renderWeight();
   if (v === 'settings') renderSettings();
@@ -203,6 +314,7 @@ function switchTab(t) {
   document.querySelectorAll('[data-pane]').forEach(p => p.hidden = p.dataset.pane !== t);
   if (t === 'scan') startScan(); else stopScan();
   if (t === 'recent') renderRecent();
+  if (t === 'saved') renderSaved();
   if (t === 'search') $('searchInput').focus();
 }
 
@@ -375,7 +487,13 @@ $('wList').addEventListener('click', e => {
   const li = e.target.closest('[data-date]'); if (!li) return;
   const d = li.dataset.date; const w = S.weights.find(x => x.date === d);
   ask('Weigh-in ' + d, 'Weight in kg', w.kg.toFixed(1), v => { if (+v > 20) { w.kg = +v; w.u = Date.now(); save(); renderWeight(); } },
-    () => { S.weights = S.weights.filter(x => x.date !== d); S.deleted['w:' + d] = Date.now(); save(); renderWeight(); });
+    () => {
+      S.weights = S.weights.filter(x => x.date !== d); bury('w:' + d); save(); renderWeight();
+      toast(`Removed ${fmtW(w.kg)}`, () => {
+        if (S.weights.some(x => x.date === d)) return;
+        S.weights.push(Object.assign({}, w, { u: stampAfter('w:' + d) })); delete S.deleted['w:' + d]; save(); renderWeight();
+      });
+    });
 });
 const chartObs = new ResizeObserver(() => { if (!$('view-weight').hidden) drawChart([...S.weights].sort((a, b) => a.date < b.date ? -1 : 1)); });
 chartObs.observe($('wChart'));
@@ -398,6 +516,70 @@ function drawChart(ws) {
   svg.innerHTML = `${grid}<path d="${path}" fill="none" stroke="#263B52" stroke-width="2"/>${dots}
     <text x="${P.l}" y="${H - 6}" font-size="11" fill="#667080">${fmtD(x0)}</text><text x="${W - P.r}" y="${H - 6}" text-anchor="end" font-size="11" fill="#667080">${fmtD(x1)}</text>`;
 }
+
+/* ---------- calorie history ---------- */
+let hMode = 'week', hDay = iso(new Date());
+const num = n => round(n).toLocaleString('en-GB');
+// Adds up the finished days that have food logged. Today is left out because it isn't over.
+function summarise(keys) {
+  const today = iso(new Date());
+  const ts = keys.filter(k => k < today && S.days[k]?.entries.length).map(k => totals(k));
+  const avg = f => ts.reduce((a, t) => a + f(t), 0) / ts.length;
+  return ts.length ? { n: ts.length, eaten: avg(t => t.eaten), left: avg(t => t.left), on: ts.filter(t => round(t.left) >= 0).length } : { n: 0 };
+}
+function renderHistory() {
+  const today = iso(new Date()), sel = parseIso(hDay), week = hMode === 'week';
+  document.querySelectorAll('#hSeg button').forEach(b => { b.classList.toggle('on', b.dataset.mode === hMode); b.setAttribute('aria-pressed', b.dataset.mode === hMode); });
+  const start = week ? mondayOf(sel) : new Date(sel.getFullYear(), sel.getMonth(), 1);
+  const len = week ? 7 : new Date(sel.getFullYear(), sel.getMonth() + 1, 0).getDate();
+  const keys = Array.from({ length: len }, (_, i) => iso(addDays(start, i)));
+  const short = d => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  $('hTitle').textContent = week ? `${short(start)} to ${short(addDays(start, 6))}` : start.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+  $('hNext').style.visibility = keys[len - 1] >= today ? 'hidden' : '';
+  $('hPrev').setAttribute('aria-label', week ? 'Previous week' : 'Previous month');
+  $('hNext').setAttribute('aria-label', week ? 'Next week' : 'Next month');
+
+  const info = k => {
+    const t = S.days[k]?.entries.length ? totals(k) : null;
+    const left = t ? round(t.left) : 0;
+    const say = !t ? (k > today ? '' : 'Nothing logged') : left < 0 ? `${num(-left)} over` : `${num(left)} left`;
+    return { t, over: left < 0, say, long: parseIso(k).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) };
+  };
+  if (week) {
+    const infos = keys.map(info);
+    const max = Math.max(1, ...infos.filter(x => x.t).flatMap(x => [x.t.eaten, x.t.allowance]));
+    $('hBody').innerHTML = keys.map((k, i) => {
+      const { t, over, say, long } = infos[i];
+      const label = t ? `${long}: ${num(t.eaten)} of ${num(t.allowance)} kcal, ${say}` : `${long}: ${say || 'still to come'}`;
+      return `<button type="button" class="h-row${over ? ' over' : ''}" data-day="${k}"${k > today ? ' disabled' : ''} aria-label="${esc(label)}">
+        <span class="h-d">${parseIso(k).toLocaleDateString('en-GB', { weekday: 'short' })}<span class="meta">${k === today ? 'Today' : short(parseIso(k))}</span></span>
+        <span class="h-track">${t ? `<i style="width:${(Math.max(0, t.eaten) / max * 100).toFixed(1)}%"></i><u style="left:${(Math.max(0, t.allowance) / max * 100).toFixed(1)}%"></u>` : ''}</span>
+        <span class="h-n">${t ? num(t.eaten) : '–'}<span class="meta">${over ? '▲ ' : ''}${say}</span></span></button>`;
+    }).join('') + '<p class="meta h-key">The upright line is that day’s allowance.</p>';
+  } else {
+    const lead = (start.getDay() + 6) % 7;
+    $('hBody').innerHTML = `<div class="h-cal">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => `<span class="meta">${x}</span>`).join('')}${'<span></span>'.repeat(lead)}${keys.map(k => {
+      const { t, over, say, long } = info(k);
+      return `<button type="button" class="h-cell${t ? over ? ' over' : ' in' : ''}${k === today ? ' today' : ''}" data-day="${k}"${k > today ? ' disabled' : ''} aria-label="${esc(long)}: ${t ? `${num(t.eaten)} kcal, ${say}` : say || 'still to come'}"><b>${parseIso(k).getDate()}</b><span>${t ? num(t.eaten) : ''}</span><span>${over ? '▲' : ''}</span></button>`;
+    }).join('')}</div><p class="meta h-key">Shaded green: within your allowance. ▲ Over it. Blank: nothing logged.</p>`;
+  }
+
+  const now = new Date();
+  const roll = summarise(Array.from({ length: 7 }, (_, i) => iso(addDays(now, -i - 1))));
+  const s = summarise(keys), unit = week ? 'week' : 'month';
+  const vs = s.n ? (round(s.left) >= 0 ? `${num(s.left)} kcal a day under` : `${num(-s.left)} kcal a day over`) : '';
+  $('hStats').innerHTML = `<h3>Averages</h3><div class="wk-stats"><div><b>${roll.n ? num(roll.eaten) : '–'}</b><span class="meta">kcal a day, last 7 days</span></div><div><b>${s.n ? num(s.eaten) : '–'}</b><span class="meta">kcal a day, this ${unit}</span></div><div><b>${s.n ? s.on : '–'}${s.n ? `<span class="meta"> / ${s.n}</span>` : ''}</b><span class="meta">days within allowance</span></div></div>
+    <p class="meta" style="margin-bottom:0">${s.n ? `This ${unit} you averaged ${vs} your allowance. ` : ''}Counts finished days with food logged, so today and blank days are left out. A half-logged day will pull the average down.</p>`;
+}
+document.querySelectorAll('#hSeg button').forEach(b => b.onclick = () => { hMode = b.dataset.mode; renderHistory(); });
+function moveHistory(n) {
+  const d = parseIso(hDay), today = iso(new Date());
+  const to = iso(hMode === 'week' ? addDays(d, 7 * n) : new Date(d.getFullYear(), d.getMonth() + n, 1));
+  hDay = to > today ? today : to; renderHistory();
+}
+$('hPrev').onclick = () => moveHistory(-1);
+$('hNext').onclick = () => moveHistory(1);
+$('hBody').addEventListener('click', e => { const b = e.target.closest('[data-day]'); if (b) { day = b.dataset.day; showView('diary'); renderDiary(); scrollTo(0, 0); } });
 
 /* ---------- workouts ---------- */
 // One record per date in S.workouts: { warm, sets:{key:n}, stretch, walkMin, effort, yoga, act, actMin, note, u }
@@ -530,9 +712,9 @@ function renderSettings() {
   $('lastHealth').textContent = S.meta.lastHealth ? new Date(S.meta.lastHealth).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'never';
   $('lastBackup').textContent = S.meta.lastBackup ? 'Last backup: ' + new Date(S.meta.lastBackup).toLocaleDateString('en-GB') : 'No backup yet.';
 }
-$('setTarget').onchange = () => { const v = round(+$('setTarget').value); if (v >= 800 && v <= 6000) { S.settings.target = v; touchSettings(); save(); toast('Target saved'); } };
-$('setFat').onchange = () => { const v = +$('setFat').value; if (v >= 0 && v <= 400) { S.settings.fat = v; touchSettings(); save(); toast('Fat target saved'); } };
-$('setAddBurnt').onchange = () => { S.settings.addBurnt = $('setAddBurnt').checked; touchSettings(); save(); };
+$('setTarget').onchange = () => { const v = round(+$('setTarget').value); if (v >= 800 && v <= 6000) { changeGoal({ target: v }); toast('Target saved'); } };
+$('setFat').onchange = () => { const v = +$('setFat').value; if (v >= 0 && v <= 400) { changeGoal({ fat: v }); toast('Fat target saved'); } };
+$('setAddBurnt').onchange = () => changeGoal({ addBurnt: $('setAddBurnt').checked });
 $('setUnit').onchange = () => { S.settings.unit = $('setUnit').value; touchSettings(); save(); };
 
 function download(name, text, type) {
@@ -553,7 +735,7 @@ $('importJson').onchange = async e => {
   try {
     const d = JSON.parse(await f.text());
     if (!d || typeof d !== 'object' || !d.days || !d.settings) throw 0;
-    S = Object.assign(blank(), d); S.settings = Object.assign(blank().settings, d.settings); S.deleted ||= {}; S.workouts ||= {};
+    S = Object.assign(blank(), d); S.settings = Object.assign(blank().settings, d.settings); S.deleted ||= {}; S.workouts ||= {}; S.savedMeals ||= {};
     save(); toast('Backup restored'); renderSettings(); renderDiary();
   } catch { toast("That file isn't a backup from this app"); }
   e.target.value = '';
@@ -562,7 +744,7 @@ $('importJson').onchange = async e => {
 /* ---------- hooks for sync.js ---------- */
 window.CT = {
   get: () => S,
-  replace: next => { S = next; S.settings = Object.assign(blank().settings, S.settings); S.deleted ||= {}; S.workouts ||= {}; save(true); renderDiary(); if (!$('view-workouts').hidden) renderWorkouts(); if (!$('view-weight').hidden) renderWeight(); if (!$('view-settings').hidden) renderSettings(); },
+  replace: next => { S = next; S.settings = Object.assign(blank().settings, S.settings); S.deleted ||= {}; S.workouts ||= {}; S.savedMeals ||= {}; save(true); renderDiary(); if (!$('view-history').hidden) renderHistory(); if (!$('view-workouts').hidden) renderWorkouts(); if (!$('view-weight').hidden) renderWeight(); if (!$('view-settings').hidden) renderSettings(); },
   toast,
 };
 

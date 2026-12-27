@@ -8,6 +8,9 @@ Live at: https://bod30.github.io/calories/ (once GitHub Pages is on)
 
 - **Diary:** a daily target, four meals, and calories left. Tap an entry to change the amount or delete it.
 - **Adding food:** scan a barcode, search, pick a recent food, or type it in. Barcode and search lookups use [Open Food Facts](https://world.openfoodfacts.org), a free open database. When a product is missing or has no calories, you type in the label once and the app remembers it.
+- **Saved meals:** tap "Save as a meal" under anything you've logged, then add it all at once from Add food › Meals. "Copy from yesterday" repeats the same meal from the day before.
+- **Undo:** deleting a food, weigh-in or saved meal shows an Undo button for 8 seconds. Adding a saved or copied meal does too.
+- **History:** a week or month of calories against each day's allowance, with a 7-day average. Averages leave out today and days with nothing logged. Changing your target doesn't re-mark past days. Tap a day to open it.
 - **Workouts:** a weekly home-exercise log (strength days, walks, yoga or rest, active recovery) with sets to tick off, walking minutes and a weekly count of core sessions. It syncs with the rest of your data. It does not change your calorie allowance.
 - **Weight:** log weigh-ins in kg or stone and pounds, with a trend chart.
 - **Calories burnt:** comes from an iOS Shortcut (see below) or can be typed in. If you turn on "Add calories burnt to my allowance", it is added to your target.

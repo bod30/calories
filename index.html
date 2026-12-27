@@ -61,6 +61,24 @@
     <div id="meals"></div>
   </section>
 
+  <!-- HISTORY -->
+  <section id="view-history" class="view" hidden>
+    <div class="card">
+      <h2>Calorie history</h2>
+      <div class="seg" id="hSeg" role="group" aria-label="Show">
+        <button type="button" data-mode="week">Week</button>
+        <button type="button" data-mode="month">Month</button>
+      </div>
+      <div class="row wk-head">
+        <button class="icon" id="hPrev" aria-label="Previous week">‹</button>
+        <div class="wk-title"><h3 id="hTitle" style="margin:0" aria-live="polite"></h3></div>
+        <button class="icon" id="hNext" aria-label="Next week">›</button>
+      </div>
+      <div id="hBody"></div>
+    </div>
+    <div class="card" id="hStats"></div>
+  </section>
+
   <!-- WEIGHT -->
   <section id="view-weight" class="view" hidden>
     <div class="card">
@@ -145,6 +163,7 @@
 
 <nav class="tabs" aria-label="Sections">
   <button data-view="diary" class="on">Diary</button>
+  <button data-view="history">History</button>
   <button data-view="workouts">Workouts</button>
   <button data-view="weight">Weight</button>
   <button data-view="settings">Settings</button>
@@ -163,6 +182,7 @@
         <button data-tab="scan" class="on">Scan</button>
         <button data-tab="search">Search</button>
         <button data-tab="recent">Recent</button>
+        <button data-tab="saved">Meals</button>
         <button data-tab="manual">Manual</button>
       </div>
 
@@ -186,6 +206,10 @@
 
       <div data-pane="recent" hidden>
         <ul id="recentList" class="list pick"></ul>
+      </div>
+
+      <div data-pane="saved" hidden>
+        <ul id="savedList" class="list"></ul>
       </div>
 
       <div data-pane="manual" hidden>
@@ -236,7 +260,7 @@
   </form>
 </div>
 
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"><span id="toastMsg"></span><button type="button" id="toastUndo" hidden>Undo</button></div>
 
 <script src="config.js"></script>
 <script src="https://accounts.google.com/gsi/client" async></script>

@@ -54,9 +54,46 @@ function restoreEntry(d, en, at) {
   delete S.deleted[en.id];
 }
 
-/* ---------- Apple Health via Shortcut: ?burnt=NNN[&date=YYYY-MM-DD] ---------- */
+/* ---------- steps: storage ---------- */
+// S.steps[date] = { n, u }. A cleared day keeps n: null, so that clearing it syncs too.
+const STEP_GOAL = 70000; // steps a week, until another goal is set in Settings
+const MAX_STEPS = 200000; // a day
+const stepGoal = () => S.settings.stepGoal || STEP_GOAL;
+const stepsOn = d => S.steps?.[d]?.n ?? null;
+function setSteps(d, n) {
+  S.steps ||= {};
+  if (stepsOn(d) === n) return;
+  S.steps[d] = { n, u: Math.max(Date.now(), (S.steps[d]?.u || 0) + 1) };
+}
+// Reads "2026-01-31:8123,2026-01-30:10250" in any order, with any separators. Repeated dates are added up.
+function parseSteps(text) {
+  const parts = String(text).split(/(\d{4}-\d{2}-\d{2})/), out = {}, today = iso(new Date());
+  for (let i = 1; i < parts.length; i += 2) {
+    const d = parts[i], n = parseFloat(parts[i + 1].replace(/,(?=\d{3}(?!\d))/g, '').match(/\d+(\.\d+)?/)?.[0]);
+    if (iso(parseIso(d)) === d && d <= today && isFinite(n)) out[d] = (out[d] || 0) + n;
+  }
+  return out;
+}
+// Saves a list of days from the Shortcut and returns how many it took.
+function importSteps(text) {
+  const got = parseSteps(text), dates = Object.keys(got).sort();
+  // "The last 14 days" can start part-way through a day, so the oldest day of a list may be incomplete.
+  if (dates.length > 1) dates.shift();
+  const ok = dates.filter(d => got[d] <= MAX_STEPS);
+  ok.forEach(d => setSteps(d, round(got[d])));
+  if (ok.length) { S.meta.lastHealth = new Date().toISOString(); save(); }
+  return ok.length;
+}
+const importedMsg = n => `Apple Health: steps updated for ${n} day${n === 1 ? '' : 's'}`;
+
+/* ---------- Apple Health via Shortcut: ?burnt=NNN[&date=YYYY-MM-DD] and ?steps=DATE:NNN,DATE:NNN ---------- */
 (function readIncoming() {
   const q = new URLSearchParams(location.search);
+  if (q.has('steps')) {
+    const n = importSteps(q.get('steps'));
+    setTimeout(() => toast(n ? importedMsg(n) : 'No steps found in that link'), 300);
+    if (!q.has('burnt')) history.replaceState(null, '', location.pathname);
+  }
   if (!q.has('burnt')) return;
   const n = parseFloat(String(q.get('burnt')).replace(/[^0-9.]/g, ''));
   const d = /^\d{4}-\d{2}-\d{2}$/.test(q.get('date') || '') ? q.get('date') : iso(new Date());
@@ -145,6 +182,7 @@ function renderDiary() {
   document.querySelector('.ring').classList.toggle('over', t.left < 0);
 
   renderWkToday();
+  renderStepsCard();
   $('meals').innerHTML = MEALS.map(m => {
     const es = dd.entries.filter(e => e.meal === m);
     const sum = es.reduce((a, e) => a + e.kcal, 0);
@@ -220,9 +258,9 @@ $('prev').onclick = () => { const d = parseIso(day); d.setDate(d.getDate() - 1);
 $('next').onclick = () => { const d = parseIso(day); d.setDate(d.getDate() + 1); if (iso(d) <= iso(new Date())) { day = iso(d); renderDiary(); } };
 
 /* ---------- small number dialog ---------- */
-let dlgCb = null, dlgDel = null;
+let dlgCb = null, dlgDel = null, dlgTake = null; // dlgTake(text) may handle a paste itself by returning true
 function ask(title, label, value, cb, onDelete, paste) {
-  $('dlgPaste').hidden = !paste;
+  $('dlgPaste').hidden = !paste; $('dlgPaste').textContent = 'Paste number from Shortcut'; dlgTake = null;
   $('dlgTitle').textContent = title; $('dlgLabel').textContent = label;
   $('dlgInput').type = 'number'; $('dlgInput').inputMode = 'decimal';
   $('dlgInput').value = value ?? '';
@@ -234,14 +272,16 @@ function askText(title, label, value, cb) {
   ask(title, label, '', cb);
   const i = $('dlgInput'); i.type = 'text'; i.inputMode = 'text'; i.value = value; i.select();
 }
-const closeDlg = () => { $('dlg').hidden = true; dlgCb = dlgDel = null; };
+const closeDlg = () => { $('dlg').hidden = true; dlgCb = dlgDel = dlgTake = null; };
 $('dlgForm').onsubmit = e => { e.preventDefault(); const v = $('dlgInput').value; const cb = dlgCb; closeDlg(); cb && cb(v); };
 $('dlgCancel').onclick = closeDlg;
 $('dlgDelete').onclick = () => { const f = dlgDel; closeDlg(); f && f(); };
 $('dlgPaste').onclick = async () => {
-  try { const t = await navigator.clipboard.readText(); const n = parseFloat(String(t).replace(/[^0-9.]/g, '')); if (isFinite(n)) $('dlgInput').value = Math.round(n); else toast('No number on the clipboard'); }
+  try { const t = await navigator.clipboard.readText(); if (dlgTake?.(t)) return; const n = parseFloat(String(t).replace(/[^0-9.]/g, '')); if (isFinite(n)) $('dlgInput').value = Math.round(n); else toast('No number on the clipboard'); }
   catch { toast('Paste was blocked. Long-press the box and choose Paste.'); }
 };
+
+$('dlgInput').addEventListener('paste', e => { if (dlgTake?.(e.clipboardData.getData('text'))) e.preventDefault(); });
 
 $('editBurnt').onclick = () => ask('Calories burnt', 'kcal burnt today (Apple Health active energy)', dayData().burnt, v => {
   dayData().burnt = v === '' ? null : Math.max(0, round(+v)); dayData().burntAt = Date.now(); if (v !== '') S.meta.lastHealth = new Date().toISOString(); save(); renderDiary();
@@ -677,6 +717,7 @@ function renderHistory() {
   const vs = s.n ? (round(s.left) >= 0 ? `${num(s.left)} kcal a day under` : `${num(-s.left)} kcal a day over`) : '';
   $('hStats').innerHTML = `<h3>Averages</h3><div class="wk-stats"><div><b>${roll.n ? num(roll.eaten) : '–'}</b><span class="meta">kcal a day, last 7 days</span></div><div><b>${s.n ? num(s.eaten) : '–'}</b><span class="meta">kcal a day, this ${unit}</span></div><div><b>${s.n ? s.on : '–'}${s.n ? `<span class="meta"> / ${s.n}</span>` : ''}</b><span class="meta">days within allowance</span></div></div>
     <p class="meta" style="margin-bottom:0">${s.n ? `This ${unit} you averaged ${vs} your allowance. ` : ''}Counts finished days with food logged, so today and blank days are left out. A half-logged day will pull the average down.</p>`;
+  renderStepHistory(keys);
 }
 document.querySelectorAll('#hSeg button').forEach(b => b.onclick = () => { hMode = b.dataset.mode; renderHistory(); });
 function moveHistory(n) {
@@ -687,6 +728,91 @@ function moveHistory(n) {
 $('hPrev').onclick = () => moveHistory(-1);
 $('hNext').onclick = () => moveHistory(1);
 $('hBody').addEventListener('click', e => { const b = e.target.closest('[data-day]'); if (b) { day = b.dataset.day; showView('diary'); renderDiary(); scrollTo(0, 0); } });
+
+/* ---------- steps ---------- */
+// Weeks run Monday to Sunday.
+function stepWeek(mon) {
+  const keys = weekKeys(mon), today = iso(new Date());
+  const past = keys.filter(k => k < today), logged = keys.filter(k => stepsOn(k) != null);
+  const total = logged.reduce((a, k) => a + stepsOn(k), 0);
+  return {
+    total, logged: logged.length, current: keys[0] <= today && today <= keys[6], finished: keys[6] < today,
+    missing: past.filter(k => stepsOn(k) == null).length,
+    toGo: stepGoal() - total, daysLeft: keys.filter(k => k >= today).length,
+  };
+}
+// Average over the last four finished weeks. A week with a day missing would drag it down, so only full weeks count.
+function stepAverage() {
+  const mon = mondayOf(new Date());
+  const full = [1, 2, 3, 4].map(i => stepWeek(addDays(mon, -7 * i))).filter(w => w.logged === 7);
+  return { weeks: full.length, avg: full.length ? full.reduce((a, w) => a + w.total, 0) / full.length : null };
+}
+function stepNote(w) {
+  const days = n => `${n} day${n === 1 ? '' : 's'}`;
+  let s = w.toGo <= 0 ? 'Goal reached ✓' : !w.current ? `${num(w.toGo)} short`
+    : w.daysLeft === 1 ? `${num(w.toGo)} to go today` : `${num(w.toGo)} to go, about ${num(Math.ceil(w.toGo / w.daysLeft))} a day to Sunday`;
+  if (w.missing) s += ` · ${days(w.missing)} not logged`;
+  return s;
+}
+const stepBar = w => `<div class="st-bar" aria-hidden="true"><i style="width:${Math.min(100, w.total / stepGoal() * 100).toFixed(1)}%"></i></div>`;
+function renderStepsCard() {
+  const today = iso(new Date()), w = stepWeek(mondayOf(parseIso(day))), n = stepsOn(day), a = stepAverage();
+  $('stepsCard').innerHTML = `<div class="st-head"><h3>${w.current ? 'Steps this week' : 'Steps that week'}</h3><button type="button" class="btn" id="stepsAdd">${n == null ? 'Add steps' : 'Update'}</button></div>
+    <p class="st-n"><b>${num(w.total)}</b> <span class="meta">of ${num(stepGoal())}</span></p>${stepBar(w)}
+    <p class="meta">${stepNote(w)}</p>
+    <p class="meta">${day === today ? 'Today' : 'This day'}: ${n == null ? 'not logged' : num(n)}${a.weeks ? ` · Average ${num(a.avg)} a week` : ''}</p>`;
+}
+$('stepsCard').addEventListener('click', e => { if (e.target.id === 'stepsAdd') askSteps(day); });
+function stepsChanged() { renderStepsCard(); if (!$('view-history').hidden) renderHistory(); }
+function askSteps(d) {
+  const when = d === iso(new Date()) ? 'today' : parseIso(d).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  ask('Steps', `Steps ${d === iso(new Date()) ? '' : 'on '}${when}. Leave blank to clear.`, stepsOn(d), v => {
+    const n = v === '' ? null : round(+v);
+    if (n != null && !(n >= 0 && n <= MAX_STEPS)) { toast('Check that number of steps'); return; }
+    setSteps(d, n); save(); stepsChanged();
+  }, null, true);
+  $('dlgPaste').textContent = 'Paste from Shortcut';
+  dlgTake = text => {
+    const n = importSteps(text); if (!n) return false;
+    closeDlg(); stepsChanged(); toast(importedMsg(n)); return true;
+  };
+}
+// Follows the period picked on the History tab: days of a week, or the weeks that touch a month.
+function renderStepHistory(keys) {
+  const today = iso(new Date()), goal = stepGoal(), a = stepAverage(), week = hMode === 'week';
+  const short = d => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const row = (attr, label, off, title, sub, n, max, mark, note) => `<button type="button" class="h-row" ${attr}${off ? ' disabled' : ''} aria-label="${esc(label)}">
+    <span class="h-d">${title}<span class="meta">${sub}</span></span>
+    <span class="h-track">${n != null ? `<i style="width:${(n / max * 100).toFixed(1)}%"></i>` : ''}<u style="left:${(mark / max * 100).toFixed(1)}%"></u></span>
+    <span class="h-n">${n != null ? num(n) : '–'}<span class="meta">${note}</span></span></button>`;
+  let rows, head = '', key;
+  if (week) {
+    const w = stepWeek(parseIso(keys[0])), share = goal / 7, max = Math.max(share, ...keys.map(k => stepsOn(k) || 0));
+    head = `<p class="st-n"><b>${num(w.total)}</b> <span class="meta">of ${num(goal)}</span></p>${stepBar(w)}<p class="meta">${stepNote(w)}</p>`;
+    rows = keys.map(k => {
+      const n = stepsOn(k), d = parseIso(k), note = n == null ? (k > today ? '' : 'Not logged') : '';
+      return row(`data-steps="${k}"`, `${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}: ${n == null ? note || 'still to come' : `${num(n)} steps`}`, k > today, d.toLocaleDateString('en-GB', { weekday: 'short' }), k === today ? 'Today' : short(d), n, max, share, note);
+    });
+    key = `The upright line is an even daily share of your goal (${num(share)}). Tap a day to change it.`;
+  } else {
+    const mons = [...new Set(keys.map(k => iso(mondayOf(parseIso(k)))))].filter(k => k <= today);
+    const ws = mons.map(k => stepWeek(parseIso(k))), max = Math.max(goal, ...ws.map(w => w.total));
+    rows = mons.map((k, i) => {
+      const w = ws[i], d = parseIso(k);
+      const note = !w.logged ? 'Not logged' : w.toGo <= 0 ? 'Reached ✓' : w.current ? 'So far' : w.missing ? `${w.logged} of 7 days` : `${num(w.toGo)} short`;
+      return row(`data-week="${k}"`, `Week from ${short(d)}: ${w.logged ? `${num(w.total)} steps, ` : ''}${note}`, false, short(d), 'week', w.logged ? w.total : null, max, goal, note);
+    });
+    key = `Weeks start on the Monday shown. The upright line is your goal of ${num(goal)}.`;
+  }
+  const gap = a.weeks ? round(a.avg - goal) : 0;
+  $('hSteps').innerHTML = `<h2>Steps</h2>${head}${rows.join('')}<p class="meta h-key">${key}</p>
+    <div class="st-avg"><b>${a.weeks ? num(a.avg) : '–'}</b><span class="meta">${a.weeks ? `average steps a week, ${gap >= 0 ? `${num(gap)} above` : `${num(-gap)} below`} your goal` : 'average steps a week'}</span></div>
+    <p class="meta" style="margin-bottom:0">${a.weeks ? `From ${a.weeks} of the last 4 finished weeks.` : 'Shows once a full Monday to Sunday week is logged.'} Weeks with a missing day are left out.</p>`;
+}
+$('hSteps').addEventListener('click', e => {
+  const b = e.target.closest('[data-steps],[data-week]'); if (!b) return;
+  if (b.dataset.steps) askSteps(b.dataset.steps); else { hMode = 'week'; hDay = b.dataset.week; renderHistory(); }
+});
 
 /* ---------- workouts ---------- */
 // One record per date in S.workouts: { warm, sets:{key:n}, stretch, walkMin, effort, yoga, act, actMin, note, u }
@@ -815,17 +941,24 @@ function renderSettings() {
   $('setAddBurnt').checked = S.settings.addBurnt;
   $('setFat').value = S.settings.fat;
   $('setUnit').value = S.settings.unit;
+  $('setSteps').value = stepGoal();
   $('setLen').value = lenUnit();
   const cm = S.settings.height, inches = cm ? Math.round(cm / 2.54 * 2) / 2 : 0;
   $('setHeight').innerHTML = S.settings.unit === 'st'
     ? `<input id="hFt" type="number" inputmode="numeric" min="3" max="8" placeholder="ft" aria-label="Height, feet" value="${cm ? Math.floor(inches / 12) : ''}"><span>ft</span><input id="hIn" type="number" inputmode="decimal" step="0.5" min="0" max="11.5" placeholder="in" aria-label="Height, inches" value="${cm ? inches % 12 : ''}"><span>in</span>`
     : `<input id="hCm" type="number" inputmode="decimal" step="0.5" min="100" max="250" placeholder="cm" aria-label="Height in cm" value="${cm ? Math.round(cm * 2) / 2 : ''}"><span>cm</span>`;
   $('shortcutUrl').textContent = location.origin + location.pathname + '?burnt=';
+  $('stepsUrl').textContent = location.origin + location.pathname + '?steps=';
   $('lastHealth').textContent = S.meta.lastHealth ? new Date(S.meta.lastHealth).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'never';
   $('lastBackup').textContent = S.meta.lastBackup ? 'Last backup: ' + new Date(S.meta.lastBackup).toLocaleDateString('en-GB') : 'No backup yet.';
 }
 $('setTarget').onchange = () => { const v = round(+$('setTarget').value); if (v >= 800 && v <= 6000) { changeGoal({ target: v }); toast('Target saved'); } };
 $('setFat').onchange = () => { const v = +$('setFat').value; if (v >= 0 && v <= 400) { changeGoal({ fat: v }); toast('Fat target saved'); } };
+$('setSteps').onchange = () => {
+  const v = round(+$('setSteps').value);
+  if (!(v >= 1000 && v <= 500000)) { toast('Enter a goal from 1,000 to 500,000'); $('setSteps').value = stepGoal(); return; }
+  S.settings.stepGoal = v; touchSettings(); save(); renderStepsCard(); toast('Steps goal saved');
+};
 $('setAddBurnt').onchange = () => changeGoal({ addBurnt: $('setAddBurnt').checked });
 $('setUnit').onchange = () => { S.settings.unit = $('setUnit').value; touchSettings(); save(); renderSettings(); };
 $('setLen').onchange = () => { S.settings.lenUnit = $('setLen').value; touchSettings(); save(); };

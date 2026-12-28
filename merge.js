@@ -63,6 +63,14 @@
       if (!(out.deleted[k] && out.deleted[k] >= (pick.u || 0))) out.savedMeals[k] = pick;
     }
 
+    // Steps: one record per date, newest edit (u) wins. A cleared day is kept as n: null.
+    out.steps = {};
+    const sa = a.steps || {}, sb = b.steps || {};
+    for (const d of new Set([...Object.keys(sa), ...Object.keys(sb)])) {
+      const x = sa[d], y = sb[d];
+      out.steps[d] = !x ? y : !y ? x : (y.u || 0) > (x.u || 0) ? y : x;
+    }
+
     // Body measurements: one record per measurement per date, same rules as saved meals.
     out.measures = {};
     const ba = a.measures || {}, bb = b.measures || {};
@@ -85,7 +93,7 @@
     : v && typeof v === 'object' ? '{' + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}'
     : JSON.stringify(v === undefined ? null : v);
   // Compare only the parts that sync (meta is per-device).
-  const fingerprint = s => canon([s.settings, s.settingsAt || 0, s.days || {}, [...(s.weights || [])].sort((x, y) => x.date < y.date ? -1 : 1), s.foods || {}, s.deleted || {}, s.workouts || {}, s.savedMeals || {}, s.measures || {}]);
+  const fingerprint = s => canon([s.settings, s.settingsAt || 0, s.days || {}, [...(s.weights || [])].sort((x, y) => x.date < y.date ? -1 : 1), s.foods || {}, s.deleted || {}, s.workouts || {}, s.savedMeals || {}, s.steps || {}, s.measures || {}]);
 
   const api = { merge, fingerprint };
   if (typeof module !== 'undefined') module.exports = api; else root.CTMerge = api;

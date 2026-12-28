@@ -167,6 +167,22 @@ code{display:block;background:var(--pale);padding:8px;border-radius:8px;font-siz
 /* BMI */
 .bmi-n{margin:0;display:flex;align-items:baseline;gap:8px;font-weight:500}
 
+/* steps */
+.st-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.st-head h3{margin:0}
+.st-n{margin:0 0 8px}
+.st-n b{font-size:28px;font-weight:600;line-height:1.2}
+.st-bar{height:10px;border-radius:5px;background:var(--pale);overflow:hidden}
+.st-bar i{display:block;height:100%;border-radius:5px;background:var(--navy)}
+#stepsCard .meta,#hSteps .st-bar + .meta{margin:8px 0 0}
+#hSteps .st-bar + .meta{margin-bottom:8px}
+#stepsCard .meta + .meta{margin-top:0}
+#hSteps .h-track i{background:var(--navy)}
+#hSteps .h-track u{background:var(--claret)}
+.st-avg{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.st-avg b{display:block;font-size:28px;font-weight:600;line-height:1.2}
+#view-settings .meta a{color:var(--claret)}
+
 /* Body measurements */
 .m-form{display:grid;gap:var(--s)}
 .m-form .field,.m-form p{margin:0}

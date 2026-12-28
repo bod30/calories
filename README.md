@@ -13,6 +13,7 @@ Live at: https://bod30.github.io/calories/ (once GitHub Pages is on)
 - **History:** a week or month of calories against each day's allowance, with a 7-day average. Averages leave out today and days with nothing logged. Changing your target doesn't re-mark past days. Tap a day to open it.
 - **Workouts:** a weekly home-exercise log (strength days, walks, yoga or rest, active recovery) with sets to tick off, walking minutes and a weekly count of core sessions. It syncs with the rest of your data. It does not change your calorie allowance.
 - **Weight:** log weigh-ins in kg or stone and pounds, with a trend chart. Add your height in Settings to see your BMI and the healthy weight range for it.
+- **Steps:** a weekly steps goal (Monday to Sunday), set in Settings. The Diary shows this week's total and the daily pace needed to reach it. History shows each day or week, plus your average over the last four finished weeks. Steps come from an iOS Shortcut (see below) or can be typed in. They don't change your calorie allowance.
 - **Calories burnt:** comes from an iOS Shortcut (see below) or can be typed in. If you turn on "Add calories burnt to my allowance", it is added to your target.
 - **Your data** is kept in the browser on each device. If you connect Google Drive, it also goes to a private file in your Drive that only this app can see, and your devices stay in step. Otherwise nothing leaves the device except barcode and search lookups to Open Food Facts.
 
@@ -55,6 +56,19 @@ In the Shortcuts app, create a new shortcut with these actions:
    - **B. URL** `https://bod30.github.io/calories/?burnt=` followed by the *Rounded Number* variable, then **Open URLs**. This opens the app in Safari and fills in today's figure. It only reaches your diary if you use the app in Safari rather than from the home screen, because iOS keeps those two apps' storage separate.
 
 Add the shortcut to a Home Screen widget, or to Back Tap, so it's one tap.
+
+### Steps Shortcut
+
+This sends the last two weeks of daily totals each time, so days you forgot are filled in and half-finished days are corrected.
+
+1. **Find Health Samples** where *Type* is *Steps* and *Start Date* is *in the last 14 days*. Set *Group By* to *Day*. If you wear an Apple Watch, also add the filter *Source* is your watch. Otherwise steps counted by both the watch and the phone may be added twice.
+2. **Repeat with Each** item in *Health Samples*. Inside the repeat, add a **Text** action containing `[Start Date]:[Value]`. For each part, insert the *Repeat Item* variable, then tap it and choose *Start Date* or *Value*. Set the Start Date's format to *Custom*, `yyyy-MM-dd`, with no time.
+3. After the repeat, **Combine Text**: *Repeat Results* with *Custom* separator `,`. The result looks like `2026-01-30:10250,2026-01-31:8123`.
+4. Then pick one ending:
+   - **A. Copy to Clipboard**. In the app, tap *Add steps* (or *Update*) › *Paste from Shortcut*.
+   - **B. URL** `https://bod30.github.io/calories/?steps=` followed by the *Combined Text* variable, then open it in the browser you use the app in. The same storage warning as above applies to the home screen app.
+
+The oldest day in the list is ignored, because it may only be part of a day. The first time, compare a few days with the Health app.
 
 ## Files
 

@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
 <header class="top">
@@ -93,7 +93,22 @@
     </div>
     <div class="card" id="bmi"></div>
     <div class="card">
-      <h3>History</h3>
+      <h2>Measurements</h2>
+      <form id="measureForm" class="m-form">
+        <input id="mDate" type="date" aria-label="Date measured">
+        <div id="mInputs" class="m-inputs"></div>
+        <p class="meta">Fill in any you like. For arm, thigh and calf, use the same side each time.</p>
+        <button class="btn primary" type="submit">Save</button>
+      </form>
+      <div id="mTiles" class="m-tiles" role="group" aria-label="Show measurement"></div>
+      <svg id="mChart" class="chart" role="img" aria-label="Measurement over time"></svg>
+      <details class="m-hist">
+        <summary id="mListTitle">History</summary>
+        <ul id="mList" class="list"></ul>
+      </details>
+    </div>
+    <div class="card">
+      <h3>Weigh-in history</h3>
       <ul id="wList" class="list"></ul>
     </div>
   </section>
@@ -126,6 +141,9 @@
       <label class="check"><input id="setAddBurnt" type="checkbox"> Add calories burnt (from Apple Health) to my allowance</label>
       <label class="field">Weight units
         <select id="setUnit"><option value="kg">kg</option><option value="st">stone &amp; lb</option></select>
+      </label>
+      <label class="field">Body measurement units
+        <select id="setLen"><option value="cm">cm</option><option value="in">inches</option></select>
       </label>
       <div class="field">Height (for BMI)<div class="row" id="setHeight"></div></div>
     </div>
@@ -265,11 +283,11 @@
 <div class="toast" id="toast" role="status" aria-live="polite"><span id="toastMsg"></span><button type="button" id="toastUndo" hidden>Undo</button></div>
 
 <!-- Raise ?v= here and V in sw.js with every release, so a new page never runs with an old script. -->
-<script src="config.js?v=8"></script>
+<script src="config.js?v=9"></script>
 <script src="https://accounts.google.com/gsi/client" async></script>
 <script src="zxing.min.js" defer></script>
-<script src="merge.js?v=8" defer></script>
-<script src="app.js?v=8" defer></script>
-<script src="sync.js?v=8" defer></script>
+<script src="merge.js?v=9" defer></script>
+<script src="app.js?v=9" defer></script>
+<script src="sync.js?v=9" defer></script>
 </body>
 </html>

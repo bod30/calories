@@ -12,13 +12,14 @@ const round = n => Math.round(n);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* ---------- storage ---------- */
-const blank = () => ({ settings: { target: 1810, fat: 78.2, addBurnt: true, unit: 'kg' }, settingsAt: 0, days: {}, weights: [], foods: {}, workouts: {}, savedMeals: {}, deleted: {}, meta: {} });
+const blank = () => ({ settings: { target: 1810, fat: 78.2, addBurnt: true, unit: 'kg' }, settingsAt: 0, days: {}, weights: [], foods: {}, workouts: {}, savedMeals: {}, measures: {}, deleted: {}, meta: {} });
 let S;
 try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { S = blank(); }
 S.settings = Object.assign(blank().settings, S.settings);
 S.deleted ||= {};
 S.workouts ||= {};
 S.savedMeals ||= {};
+S.measures ||= {};
 const save = (fromSync) => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save: storage full or blocked'); } if (!fromSync) window.CTSync?.changed(); };
 const touchSettings = () => { S.settingsAt = Date.now(); };
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
@@ -115,6 +116,17 @@ const fmtDelta = kg => {
   const sign = kg > 0 ? '+' : kg < 0 ? '−' : '';
   const a = Math.abs(kg);
   return S.settings.unit === 'st' ? `${sign}${(a * 2.20462).toFixed(1)} lb` : `${sign}${a.toFixed(1)} kg`;
+};
+
+/* ---------- length units ---------- */
+// Lengths are stored in cm. Until a unit is picked in Settings, it follows the weight units.
+const lenUnit = () => S.settings.lenUnit || (S.settings.unit === 'st' ? 'in' : 'cm');
+const toLen = cm => lenUnit() === 'in' ? cm / 2.54 : cm;
+const fromLen = v => +(lenUnit() === 'in' ? v * 2.54 : v).toFixed(2);
+const fmtL = cm => `${toLen(cm).toFixed(1)} ${lenUnit()}`;
+const fmtLDelta = cm => {
+  const v = +toLen(cm).toFixed(1);
+  return v ? `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)} ${lenUnit()}` : 'No change';
 };
 
 /* ---------- goals ---------- */
@@ -511,7 +523,8 @@ function renderWeight() {
   }).join('') : '<li class="empty">No weigh-ins yet</li>';
   $('wChange').textContent = ws.length > 1 ? `${fmtDelta(ws[ws.length - 1].kg - ws[0].kg)} since ${parseIso(ws[0].date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : '';
   renderBmi(ws[ws.length - 1]);
-  drawChart(ws);
+  drawWeightChart();
+  renderMeasures();
 }
 // Standard adult BMI bands. settings.height is in cm.
 const BMI = [[18.5, 'Underweight'], [25, 'Healthy weight'], [30, 'Overweight'], [Infinity, 'Obese']];
@@ -551,27 +564,105 @@ $('wList').addEventListener('click', e => {
       });
     });
 });
-const chartObs = new ResizeObserver(() => { if (!$('view-weight').hidden) drawChart([...S.weights].sort((a, b) => a.date < b.date ? -1 : 1)); });
-chartObs.observe($('wChart'));
-function drawChart(ws) {
-  const svg = $('wChart'); const W = svg.clientWidth || 300, H = 200, P = { l: 44, r: 12, t: 12, b: 24 };
+const chartObs = new ResizeObserver(() => { if (!$('view-weight').hidden) { drawWeightChart(); drawMeasureChart(); } });
+chartObs.observe($('wChart')); chartObs.observe($('mChart'));
+function drawWeightChart() {
+  const st = S.settings.unit === 'st';
+  const pts = [...S.weights].sort((a, b) => a.date < b.date ? -1 : 1).map(w => ({ date: w.date, v: st ? w.kg * 2.20462 : w.kg }));
+  drawChart($('wChart'), pts, st ? 'lb' : 'kg', 0, 'Add two weigh-ins to see a trend');
+}
+// Draws a trend line from points [{ date, v }], oldest first.
+function drawChart(svg, pts, unit, decimals, emptyText) {
+  const W = svg.clientWidth || 300, H = 200, P = { l: decimals ? 56 : 44, r: 12, t: 12, b: 24 };
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  if (ws.length < 2) { svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="#667080" font-size="13">Add two weigh-ins to see a trend</text>`; return; }
-  const disp = kg => S.settings.unit === 'st' ? kg * 2.20462 : kg;
-  const xs = ws.map(w => parseIso(w.date).getTime()), ys = ws.map(w => disp(w.kg));
+  if (pts.length < 2) { svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="#667080" font-size="13">${emptyText}</text>`; return; }
+  const xs = pts.map(p => parseIso(p.date).getTime()), ys = pts.map(p => p.v);
   const x0 = Math.min(...xs), x1 = Math.max(...xs) || x0 + 1;
   let y0 = Math.min(...ys), y1 = Math.max(...ys); const padY = Math.max(1, (y1 - y0) * 0.15); y0 -= padY; y1 += padY;
   const X = t => P.l + (W - P.l - P.r) * (x1 === x0 ? 0.5 : (t - x0) / (x1 - x0));
   const Y = v => P.t + (H - P.t - P.b) * (1 - (v - y0) / (y1 - y0));
   const ticks = [y0 + padY, (y0 + y1) / 2, y1 - padY];
-  const unit = S.settings.unit === 'st' ? 'lb' : 'kg';
-  const grid = ticks.map(v => `<line x1="${P.l}" x2="${W - P.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="#E0E2D8"/><text x="${P.l - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="11" fill="#667080">${v.toFixed(0)}${unit}</text>`).join('');
-  const path = ws.map((w, i) => `${i ? 'L' : 'M'}${X(xs[i]).toFixed(1)},${Y(ys[i]).toFixed(1)}`).join('');
-  const dots = ws.map((w, i) => `<circle cx="${X(xs[i])}" cy="${Y(ys[i])}" r="3" fill="#263B52"/>`).join('');
+  const grid = ticks.map(v => `<line x1="${P.l}" x2="${W - P.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="#E0E2D8"/><text x="${P.l - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="11" fill="#667080">${v.toFixed(decimals)}${unit}</text>`).join('');
+  const path = pts.map((p, i) => `${i ? 'L' : 'M'}${X(xs[i]).toFixed(1)},${Y(ys[i]).toFixed(1)}`).join('');
+  const dots = pts.map((p, i) => `<circle cx="${X(xs[i])}" cy="${Y(ys[i])}" r="3" fill="#263B52"/>`).join('');
   const fmtD = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   svg.innerHTML = `${grid}<path d="${path}" fill="none" stroke="#263B52" stroke-width="2"/>${dots}
     <text x="${P.l}" y="${H - 6}" font-size="11" fill="#667080">${fmtD(x0)}</text><text x="${W - P.r}" y="${H - 6}" text-anchor="end" font-size="11" fill="#667080">${fmtD(x1)}</text>`;
 }
+
+/* ---------- body measurements ---------- */
+// Listed top to bottom. To track another one, add it here; the rest of the app follows this list.
+const MEASURES = [['neck', 'Neck'], ['chest', 'Chest'], ['arm', 'Arm'], ['waist', 'Waist'], ['thigh', 'Thigh'], ['calf', 'Calf']];
+// S.measures holds one record per measurement per date: { 'm:waist:2026-01-31': { kind, date, cm, u } }.
+const mKey = (kind, date) => `m:${kind}:${date}`;
+const mLog = kind => Object.values(S.measures).filter(m => m.kind === kind).sort((a, b) => a.date < b.date ? -1 : 1);
+const validCm = cm => cm >= 10 && cm <= 300;
+let mSel = 'waist';
+function renderMeasures() {
+  const shortDate = (d, year) => parseIso(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year });
+  if (!$('mDate').value) $('mDate').value = iso(new Date());
+  $('mDate').max = iso(new Date());
+  // Only rebuilt when the unit changes, so a Drive sync can't wipe a half-typed number.
+  if ($('mInputs').dataset.unit !== lenUnit()) {
+    $('mInputs').dataset.unit = lenUnit();
+    $('mInputs').innerHTML = MEASURES.map(([k, name]) => `<label class="field">${name} (${lenUnit()})<input data-kind="${k}" type="number" inputmode="decimal" step="any" min="0"></label>`).join('');
+  }
+  $('mTiles').innerHTML = MEASURES.map(([k, name]) => {
+    const log = mLog(k), first = log[0], last = log[log.length - 1];
+    const note = !last ? 'Not logged yet' : log.length > 1 ? `${fmtLDelta(last.cm - first.cm)} since ${shortDate(first.date)}` : shortDate(last.date);
+    return `<button type="button" class="m-tile" data-kind="${k}" aria-pressed="${k === mSel}"><span>${name}</span><b>${last ? fmtL(last.cm) : '–'}</b><span class="meta">${esc(note)}</span></button>`;
+  }).join('');
+  const name = MEASURES.find(m => m[0] === mSel)[1], log = mLog(mSel).reverse();
+  $('mChart').setAttribute('aria-label', `${name} over time`);
+  $('mListTitle').textContent = `${name} history`;
+  $('mList').innerHTML = log.length ? log.map((m, i) => {
+    const prev = log[i + 1];
+    return `<li class="entry" role="button" tabindex="0" data-date="${esc(m.date)}"><span class="name"><b>${fmtL(m.cm)}</b><span class="meta">${esc(shortDate(m.date, 'numeric'))}</span></span><span class="meta">${prev ? fmtLDelta(m.cm - prev.cm) : ''}</span></li>`;
+  }).join('') : '<li class="empty">Nothing logged yet</li>';
+  drawMeasureChart();
+}
+function drawMeasureChart() {
+  drawChart($('mChart'), mLog(mSel).map(m => ({ date: m.date, v: toLen(m.cm) })), lenUnit(), 1, 'Add two measurements to see a trend');
+}
+function setMeasure(kind, date, cm) {
+  const key = mKey(kind, date);
+  S.measures[key] = { kind, date, cm, u: stampAfter(key) };
+  delete S.deleted[key];
+}
+$('measureForm').onsubmit = e => {
+  e.preventDefault();
+  const filled = [...$('mInputs').querySelectorAll('input')].filter(i => i.value !== '');
+  if (!filled.length) { toast('Enter a measurement'); return; }
+  const bad = filled.find(i => !validCm(fromLen(+i.value)));
+  if (bad) { toast('Check that measurement'); bad.focus(); return; }
+  const date = $('mDate').value || iso(new Date());
+  filled.forEach(i => { setMeasure(i.dataset.kind, date, fromLen(+i.value)); i.value = ''; });
+  if (!filled.some(i => i.dataset.kind === mSel)) mSel = filled[0].dataset.kind;
+  save(); renderMeasures(); toast(filled.length > 1 ? 'Measurements saved' : 'Measurement saved');
+};
+$('mTiles').addEventListener('click', e => {
+  const b = e.target.closest('[data-kind]'); if (!b) return;
+  mSel = b.dataset.kind; renderMeasures();
+  $('mTiles').querySelector(`[data-kind="${mSel}"]`).focus();
+});
+function editMeasure(date) {
+  const kind = mSel, key = mKey(kind, date), m = S.measures[key]; if (!m) return;
+  const name = MEASURES.find(x => x[0] === kind)[1];
+  const day = parseIso(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  ask(`${name}, ${day}`, `${name} in ${lenUnit()}`, toLen(m.cm).toFixed(1), v => {
+    const cm = fromLen(+v);
+    if (!validCm(cm)) { toast('Check that measurement'); return; }
+    setMeasure(kind, date, cm); save(); renderMeasures();
+  }, () => {
+    delete S.measures[key]; bury(key); save(); renderMeasures();
+    toast(`Removed ${name.toLowerCase()} ${fmtL(m.cm)}`, () => {
+      if (S.measures[key]) return;
+      setMeasure(kind, date, m.cm); save(); renderMeasures();
+    });
+  });
+}
+$('mList').addEventListener('click', e => { const li = e.target.closest('[data-date]'); if (li) editMeasure(li.dataset.date); });
+$('mList').addEventListener('keydown', e => { if (e.key !== 'Enter' && e.key !== ' ') return; const li = e.target.closest('[data-date]'); if (li) { e.preventDefault(); editMeasure(li.dataset.date); } });
 
 /* ---------- calorie history ---------- */
 let hMode = 'week', hDay = iso(new Date());
@@ -851,6 +942,7 @@ function renderSettings() {
   $('setFat').value = S.settings.fat;
   $('setUnit').value = S.settings.unit;
   $('setSteps').value = stepGoal();
+  $('setLen').value = lenUnit();
   const cm = S.settings.height, inches = cm ? Math.round(cm / 2.54 * 2) / 2 : 0;
   $('setHeight').innerHTML = S.settings.unit === 'st'
     ? `<input id="hFt" type="number" inputmode="numeric" min="3" max="8" placeholder="ft" aria-label="Height, feet" value="${cm ? Math.floor(inches / 12) : ''}"><span>ft</span><input id="hIn" type="number" inputmode="decimal" step="0.5" min="0" max="11.5" placeholder="in" aria-label="Height, inches" value="${cm ? inches % 12 : ''}"><span>in</span>`
@@ -869,6 +961,7 @@ $('setSteps').onchange = () => {
 };
 $('setAddBurnt').onchange = () => changeGoal({ addBurnt: $('setAddBurnt').checked });
 $('setUnit').onchange = () => { S.settings.unit = $('setUnit').value; touchSettings(); save(); renderSettings(); };
+$('setLen').onchange = () => { S.settings.lenUnit = $('setLen').value; touchSettings(); save(); };
 $('setHeight').addEventListener('change', () => {
   const st = S.settings.unit === 'st';
   // Wait for both boxes, so that typing the feet doesn't save a height without the inches.
@@ -896,7 +989,7 @@ $('importJson').onchange = async e => {
   try {
     const d = JSON.parse(await f.text());
     if (!d || typeof d !== 'object' || !d.days || !d.settings) throw 0;
-    S = Object.assign(blank(), d); S.settings = Object.assign(blank().settings, d.settings); S.deleted ||= {}; S.workouts ||= {}; S.savedMeals ||= {};
+    S = Object.assign(blank(), d); S.settings = Object.assign(blank().settings, d.settings); S.deleted ||= {}; S.workouts ||= {}; S.savedMeals ||= {}; S.measures ||= {};
     save(); toast('Backup restored'); renderSettings(); renderDiary();
   } catch { toast("That file isn't a backup from this app"); }
   e.target.value = '';
@@ -905,7 +998,7 @@ $('importJson').onchange = async e => {
 /* ---------- hooks for sync.js ---------- */
 window.CT = {
   get: () => S,
-  replace: next => { S = next; S.settings = Object.assign(blank().settings, S.settings); S.deleted ||= {}; S.workouts ||= {}; S.savedMeals ||= {}; save(true); renderDiary(); if (!$('view-history').hidden) renderHistory(); if (!$('view-workouts').hidden) renderWorkouts(); if (!$('view-weight').hidden) renderWeight(); if (!$('view-settings').hidden) renderSettings(); },
+  replace: next => { S = next; S.settings = Object.assign(blank().settings, S.settings); S.deleted ||= {}; S.workouts ||= {}; S.savedMeals ||= {}; S.measures ||= {}; save(true); renderDiary(); if (!$('view-history').hidden) renderHistory(); if (!$('view-workouts').hidden) renderWorkouts(); if (!$('view-weight').hidden) renderWeight(); if (!$('view-settings').hidden) renderSettings(); },
   toast,
 };
 

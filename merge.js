@@ -71,6 +71,15 @@
       out.steps[d] = !x ? y : !y ? x : (y.u || 0) > (x.u || 0) ? y : x;
     }
 
+    // Body measurements: one record per measurement per date, same rules as saved meals.
+    out.measures = {};
+    const ba = a.measures || {}, bb = b.measures || {};
+    for (const k of new Set([...Object.keys(ba), ...Object.keys(bb)])) {
+      const x = ba[k], y = bb[k];
+      const pick = !x ? y : !y ? x : (y.u || 0) > (x.u || 0) ? y : x;
+      if (!(out.deleted[k] && out.deleted[k] >= (pick.u || 0))) out.measures[k] = pick;
+    }
+
     // Drop tombstones older than 120 days so the file doesn't grow forever.
     const cutoff = Date.now() - 120 * 864e5;
     for (const [k, v] of Object.entries(out.deleted)) if (v < cutoff) delete out.deleted[k];
@@ -84,7 +93,7 @@
     : v && typeof v === 'object' ? '{' + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}'
     : JSON.stringify(v === undefined ? null : v);
   // Compare only the parts that sync (meta is per-device).
-  const fingerprint = s => canon([s.settings, s.settingsAt || 0, s.days || {}, [...(s.weights || [])].sort((x, y) => x.date < y.date ? -1 : 1), s.foods || {}, s.deleted || {}, s.workouts || {}, s.savedMeals || {}, s.steps || {}]);
+  const fingerprint = s => canon([s.settings, s.settingsAt || 0, s.days || {}, [...(s.weights || [])].sort((x, y) => x.date < y.date ? -1 : 1), s.foods || {}, s.deleted || {}, s.workouts || {}, s.savedMeals || {}, s.steps || {}, s.measures || {}]);
 
   const api = { merge, fingerprint };
   if (typeof module !== 'undefined') module.exports = api; else root.CTMerge = api;

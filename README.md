@@ -14,6 +14,7 @@ Live at: https://bod30.github.io/calories/ (once GitHub Pages is on)
 - **Workouts:** a weekly home-exercise log (strength days, walks, yoga or rest, active recovery) with sets to tick off, walking minutes and a weekly count of core sessions. It syncs with the rest of your data. It does not change your calorie allowance.
 - **Weight:** log weigh-ins in kg or stone and pounds, with a trend chart. Add your height in Settings to see your BMI and the healthy weight range for it.
 - **Steps:** a weekly steps goal (Monday to Sunday), set in Settings. The Diary shows this week's total and the daily pace needed to reach it. History shows each day or week, plus your average over the last four finished weeks. Steps come from an iOS Shortcut (see below) or can be typed in. They don't change your calorie allowance.
+- **Measurements:** on the Weight tab, log your neck, chest, arm, waist, thigh and calf in cm or inches, with a trend chart for each. Fill in any you like.
 - **Calories burnt:** comes from an iOS Shortcut (see below) or can be typed in. If you turn on "Add calories burnt to my allowance", it is added to your target.
 - **Your data** is kept in the browser on each device. If you connect Google Drive, it also goes to a private file in your Drive that only this app can see, and your devices stay in step. Otherwise nothing leaves the device except barcode and search lookups to Open Food Facts.
 

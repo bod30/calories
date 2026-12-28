@@ -96,7 +96,22 @@
     </div>
     <div class="card" id="bmi"></div>
     <div class="card">
-      <h3>History</h3>
+      <h2>Measurements</h2>
+      <form id="measureForm" class="m-form">
+        <input id="mDate" type="date" aria-label="Date measured">
+        <div id="mInputs" class="m-inputs"></div>
+        <p class="meta">Fill in any you like. For arm, thigh and calf, use the same side each time.</p>
+        <button class="btn primary" type="submit">Save</button>
+      </form>
+      <div id="mTiles" class="m-tiles" role="group" aria-label="Show measurement"></div>
+      <svg id="mChart" class="chart" role="img" aria-label="Measurement over time"></svg>
+      <details class="m-hist">
+        <summary id="mListTitle">History</summary>
+        <ul id="mList" class="list"></ul>
+      </details>
+    </div>
+    <div class="card">
+      <h3>Weigh-in history</h3>
       <ul id="wList" class="list"></ul>
     </div>
   </section>
@@ -132,6 +147,9 @@
       </label>
       <label class="field">Weight units
         <select id="setUnit"><option value="kg">kg</option><option value="st">stone &amp; lb</option></select>
+      </label>
+      <label class="field">Body measurement units
+        <select id="setLen"><option value="cm">cm</option><option value="in">inches</option></select>
       </label>
       <div class="field">Height (for BMI)<div class="row" id="setHeight"></div></div>
     </div>

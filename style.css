@@ -182,3 +182,17 @@ code{display:block;background:var(--pale);padding:8px;border-radius:8px;font-siz
 .st-avg{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
 .st-avg b{display:block;font-size:28px;font-weight:600;line-height:1.2}
 #view-settings .meta a{color:var(--claret)}
+
+/* Body measurements */
+.m-form{display:grid;gap:var(--s)}
+.m-form .field,.m-form p{margin:0}
+.m-inputs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s)}
+.m-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:var(--s);margin:16px 0}
+.m-tile{text-align:left;padding:12px;border:1px solid var(--line);border-radius:10px;background:#fff;cursor:pointer;font-size:14px}
+.m-tile[aria-pressed=true]{border-color:var(--claret);box-shadow:inset 0 0 0 1px var(--claret)}
+.m-tile b{display:block;font-size:22px;font-weight:600;line-height:1.3}
+.m-tile .meta{display:block}
+.m-hist summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:500;font-size:14px}
+.m-hist summary::after{content:"▾";margin-left:auto;color:var(--ink2)}
+.m-hist[open] summary::after{content:"▴"}
+.m-hist summary::-webkit-details-marker{display:none}

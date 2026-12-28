@@ -977,12 +977,12 @@ function download(name, text, type) {
   a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
-$('exportJson').onclick = () => { S.meta.lastBackup = new Date().toISOString(); save(); download(`calories-backup-${iso(new Date())}.json`, JSON.stringify(S, null, 1), 'application/json'); renderSettings(); };
+$('exportJson').onclick = () => { S.meta.lastBackup = new Date().toISOString(); save(); download(`tally-backup-${iso(new Date())}.json`, JSON.stringify(S, null, 1), 'application/json'); renderSettings(); };
 $('exportCsv').onclick = () => {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const rows = [['date', 'meal', 'food', 'brand', 'amount', 'unit', 'kcal', 'fat_g', 'barcode', 'burnt_that_day']];
   Object.keys(S.days).sort().forEach(d => S.days[d].entries.forEach(e => rows.push([d, e.meal, e.name, e.brand, e.grams, e.perItem ? 'items' : 'g', round(e.kcal), e.fat != null ? e.fat.toFixed(1) : '', e.code, S.days[d].burnt ?? ''])));
-  download(`calories-diary-${iso(new Date())}.csv`, rows.map(r => r.map(q).join(',')).join('\n'), 'text/csv');
+  download(`tally-diary-${iso(new Date())}.csv`, rows.map(r => r.map(q).join(',')).join('\n'), 'text/csv');
 };
 $('importJson').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;

@@ -1,6 +1,6 @@
 {
-  "name": "Calories",
-  "short_name": "Calories",
+  "name": "Tally",
+  "short_name": "Tally",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

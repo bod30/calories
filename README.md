@@ -1,6 +1,8 @@
-# Calories
+# Tally
 
 A personal calorie tracker that runs as a web app on an iPhone. It replaces a paid tracker for four jobs: counting calories, scanning barcodes, tracking weight, and adding calories burnt from Apple Health.
+
+The app was first called Calories. The web address, browser storage keys and Google Drive file still use that name on purpose: changing them would disconnect existing diaries.
 
 Live at: https://bod30.github.io/calories/ (once GitHub Pages is on)
 
